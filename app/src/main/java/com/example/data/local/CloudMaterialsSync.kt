@@ -298,10 +298,10 @@ object CloudMaterialsSync {
         val allClasses = runBlocking { db.classDao().getAllForBackup() }
         val allCourses = runBlocking { db.courseDao().getAllForBackup() }
         val allLectures = runBlocking { db.lectureDao().getAllForBackup() }
-        val classes = allClasses.filter { it.id > 0L && it.ownerUid == uid && it.isPublished }
+        val classes = allClasses.filter { it.id > 0L && it.ownerUid == uid && it.isPublished }.sortedBy { it.id }
         val classIds = classes.map { it.id }.toSet()
-        val courses = allCourses.filter { it.id > 0L && it.classId in classIds }
-        val lessons = allLectures.filter { it.id > 0L && it.isPublished && it.classId in classIds }
+        val courses = allCourses.filter { it.id > 0L && it.classId in classIds }.sortedBy { it.id }
+        val lessons = allLectures.filter { it.id > 0L && it.isPublished && it.classId in classIds }.sortedBy { it.id }
 
         val generationId = UUID.randomUUID().toString()
         val classDocs = classes.map { item ->
@@ -342,6 +342,29 @@ object CloudMaterialsSync {
         val oldIndex = Tasks.await(indexRef.get())
         val oldClassIds = (oldIndex.get("classIds") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
         val oldLessonIds = (oldIndex.get("lessonIds") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+
+        // Hash the complete published payload, excluding generation metadata.
+        // Sorting records and map keys makes the fingerprint independent of DAO/map iteration order.
+        fun canonical(value: Any?): String = when (value) {
+            null -> "null"
+            is Map<*, *> -> value.entries.sortedBy { it.key.toString() }.joinToString(prefix = "{", postfix = "}") { (key, item) ->
+                JSONObject.quote(key.toString()) + ":" + canonical(item)
+            }
+            is Iterable<*> -> value.joinToString(prefix = "[", postfix = "]") { canonical(it) }
+            is String -> JSONObject.quote(value)
+            is Number, is Boolean -> value.toString()
+            else -> JSONObject.quote(value.toString())
+        }
+        val hashPayload = mapOf(
+            "classes" to classDocs.map { it.second - "generationId" },
+            "lessons" to lessonDocs.map { it.second - "generationId" }
+        )
+        val contentHash = MessageDigest.getInstance("SHA-256")
+            .digest(canonical(hashPayload).toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        if (oldIndex.exists() && oldIndex.getString("contentHash") == contentHash) {
+            return "مطالب منتشرشده تغییری نکرده‌اند؛ انتشار دوباره لازم نبود."
+        }
         check(classes.isNotEmpty() || (oldClassIds.isEmpty() && oldLessonIds.isEmpty())) {
             "فهرست کلاس‌های محلی خالی است؛ برای جلوگیری از پنهان شدن مطالب قبلی، انتشار متوقف شد."
         }
@@ -357,7 +380,7 @@ object CloudMaterialsSync {
             "ownerUid" to uid, "teacherName" to AuthPreferences.currentName(context),
             "classIds" to newClassIds, "lessonIds" to newLessonIds,
             "generationId" to generationId,
-            "schemaVersion" to 3L, "updatedAtMillis" to System.currentTimeMillis()
+            "schemaVersion" to 3L, "contentHash" to contentHash, "updatedAtMillis" to System.currentTimeMillis()
         )
         ensureSmall("فهرست انتشار", indexData)
 
