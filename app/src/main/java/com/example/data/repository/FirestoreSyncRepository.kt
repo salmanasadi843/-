@@ -204,7 +204,7 @@ class FirestoreSyncRepository(
             (it as? Map<*, *>)?.asStringMap()?.toLectureEntity()
                 ?: throw IllegalStateException("رکورد جلسه در پشتیبان ابری معتبر نیست.")
         }
-        validateAndReplaceLocalData(classes, courses, lectures)
+        validateAndMergeLocalData(classes, courses, lectures)
     }
 
     private suspend fun validateAndMergeLocalData(
