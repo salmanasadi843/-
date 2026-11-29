@@ -12,6 +12,7 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import org.json.JSONObject
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -93,10 +94,6 @@ class FirestoreSyncRepository(
         }
         val lectures = lectureDao.getAllForBackup()
             .filter { it.id > 0L && it.classId in ownedClassIds }
-            .filterNot {
-                it.title == "جلسه ۴: شبکه‌های عصبی و یادگیری عمیق" ||
-                    it.title == "جلسه ۷: سری و تبدیل فوریه و کاربرد در سیگنال"
-            }
 
         val root = firestore.collection(TEACHER_DATA).document(uid)
         val records = root.collection(RECORDS)
@@ -105,36 +102,41 @@ class FirestoreSyncRepository(
         courses.forEach { desired["course_${it.id}"] = mapOf("recordType" to "course") + it.toCloudMap() }
         lectures.forEach { desired["lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap() }
 
-        // Read existing keys so deleted local records are also removed from cloud.
-        val existing = records.get().awaitResult().documents
-        val staleRefs = existing.filter { it.id !in desired.keys }.map { it.reference }
-
-        val operations = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any?>?>>()
-        desired.forEach { (id, data) -> operations += records.document(id) to data }
-        staleRefs.forEach { operations += it to null }
-
-        // Firestore batches have a 500-write maximum; leave room below the limit.
-        operations.chunked(BATCH_LIMIT).forEach { chunk ->
-            val batch = firestore.batch()
-            chunk.forEach { (ref, data) ->
-                if (data == null) batch.delete(ref) else batch.set(ref, data)
+        // Preflight every document before writing anything. Firestore's document
+        // limit is 1 MiB; keep a safety margin for metadata and serialization overhead.
+        desired.forEach { (id, data) ->
+            val bytes = JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
+            check(bytes < 850_000) {
+                "رکورد $id برای یک سند ابری بیش از حد بزرگ است؛ هیچ تغییری در پشتیبان ابری انجام نشد."
             }
-            batch.commit().awaitResult()
         }
 
         // Keep folder metadata in the existing owner document, avoiding new Firebase rule paths.
         val folderRows = teacherFolderDao?.observeFoldersForBackup()?.filter { it.ownerUid == uid }.orEmpty()
+        val rootData = mapOf<String, Any?>(
+            "schemaVersion" to SCHEMA_VERSION,
+            "ownerUid" to uid,
+            "recordCount" to desired.size,
+            "folders" to folderRows.map { it.toCloudMap() },
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val rootBytes = JSONObject(rootData).toString().toByteArray(Charsets.UTF_8).size
+        check(rootBytes < 850_000) {
+            "اطلاعات پوشه‌ها برای سند اصلی پشتیبان بیش از حد بزرگ است؛ هیچ تغییری در پشتیبان ابری انجام نشد."
+        }
+
+        // Non-destructive backup: upsert current records, but never delete cloud-only
+        // records automatically. A local omission may be caused by an incomplete restore.
+        desired.entries.chunked(BATCH_LIMIT).forEach { chunk ->
+            val batch = firestore.batch()
+            chunk.forEach { (id, data) ->
+                batch.set(records.document(id), data)
+            }
+            batch.commit().awaitResult()
+        }
 
         // Commit the version marker only after all individual records were written.
-        root.set(
-            mapOf(
-                "schemaVersion" to SCHEMA_VERSION,
-                "ownerUid" to uid,
-                "recordCount" to desired.size,
-                "folders" to folderRows.map { it.toCloudMap() },
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).awaitResult()
+        root.set(rootData).awaitResult()
     }
 
     private suspend fun restoreRecordDocuments(uid: String) {
@@ -168,10 +170,9 @@ class FirestoreSyncRepository(
                 )
             }
         }
-        validateAndReplaceLocalData(classes, courses, lectures)
+        validateAndMergeLocalData(classes, courses, lectures)
         teacherFolderDao?.let { dao ->
-            dao.clearForRestore()
-            if (folders.isNotEmpty()) dao.insertAllForRestore(folders)
+            if (folders.isNotEmpty()) dao.insertMissingFromBackup(folders)
         }
     }
 
@@ -203,25 +204,32 @@ class FirestoreSyncRepository(
             (it as? Map<*, *>)?.asStringMap()?.toLectureEntity()
                 ?: throw IllegalStateException("رکورد جلسه در پشتیبان ابری معتبر نیست.")
         }
-        validateAndReplaceLocalData(classes, courses, lectures)
+        validateAndMergeLocalData(classes, courses, lectures)
     }
 
-    private suspend fun validateAndReplaceLocalData(
+    private suspend fun validateAndMergeLocalData(
         classes: List<ClassEntity>,
         courses: List<CourseEntity>,
         lectures: List<LectureEntity>
     ) {
-        if (classes.any { it.id == 0L } || courses.any { it.id == 0L } || lectures.any { it.id == 0L }) {
-            throw IllegalStateException("شناسه یکی از رکوردهای پشتیبان ابری خالی است.")
+        if (classes.any { it.id <= 0L } || courses.any { it.id <= 0L } || lectures.any { it.id <= 0L }) {
+            throw IllegalStateException("شناسه یکی از رکوردهای پشتیبان ابری معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند.")
+        }
+        if (classes.map { it.id }.distinct().size != classes.size ||
+            courses.map { it.id }.distinct().size != courses.size ||
+            lectures.map { it.id }.distinct().size != lectures.size
+        ) {
+            throw IllegalStateException("پشتیبان ابری دارای شناسه تکراری است؛ اطلاعات محلی دست‌نخورده باقی ماند.")
+        }
+        val classIds = classes.map { it.id }.toSet()
+        if (courses.any { it.classId !in classIds } || lectures.any { it.classId !in classIds }) {
+            throw IllegalStateException("ارتباط کلاس و درس یا جلسه در پشتیبان ابری ناقص است؛ اطلاعات محلی دست‌نخورده باقی ماند.")
         }
 
-        // Validate everything before deleting local data; delete children first.
-        lectureDao.clearForRestore()
-        courseDao.clearForRestore()
-        classDao.clearForRestore()
-        if (classes.isNotEmpty()) classDao.insertAllForRestore(classes)
-        if (courses.isNotEmpty()) courseDao.insertAllForRestore(courses)
-        if (lectures.isNotEmpty()) lectureDao.insertAllForRestore(lectures)
+        // Additive restore: preserve every existing local row and insert only missing IDs.
+        if (classes.isNotEmpty()) classDao.insertMissingFromBackup(classes)
+        if (courses.isNotEmpty()) courseDao.insertMissingFromBackup(courses)
+        if (lectures.isNotEmpty()) lectureDao.insertMissingFromBackup(lectures)
     }
 
     private fun ClassEntity.toCloudMap(): Map<String, Any?> = mapOf(
