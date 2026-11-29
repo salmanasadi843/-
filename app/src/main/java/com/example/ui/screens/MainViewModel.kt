@@ -199,10 +199,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // follows the known snapshot shape, then create private backup.
                     cloudSyncRepository.restoreLegacySharedMaterials(uid)
                     cloudSyncRepository.uploadSnapshot(uid)
-                    val publicationStatus = withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) }
+                    val publicationStatus = runCatching { withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) } }
+                        .getOrElse { "انتشار خودکار ناموفق بود: ${it.localizedMessage ?: "خطای نامشخص"}" }
                     _cloudSyncStatus.value = "پشتیبان‌گیری خصوصی موفق بود؛ $publicationStatus"
                 } else {
-                    val publicationStatus = withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) }
+                    val publicationStatus = runCatching { withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) } }
+                        .getOrElse { "انتشار خودکار ناموفق بود: ${it.localizedMessage ?: "خطای نامشخص"}" }
                     _cloudSyncStatus.value = "بازیابی اطلاعات از فضای ابری موفق بود؛ $publicationStatus"
                 }
 
@@ -223,7 +225,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 return@collect
                             }
                             cloudSyncRepository.uploadSnapshot(uid)
-                            val publicationStatus = withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) }
+                            val publicationStatus = runCatching { withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) } }
+                        .getOrElse { "انتشار خودکار ناموفق بود: ${it.localizedMessage ?: "خطای نامشخص"}" }
                             _cloudSyncStatus.value = "پشتیبان خصوصی همگام شد؛ $publicationStatus"
                         } catch (e: Exception) {
                             Log.e(TAG, "Teacher cloud backup failed", e)
