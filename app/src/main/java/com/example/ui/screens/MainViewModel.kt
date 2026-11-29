@@ -199,9 +199,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // follows the known snapshot shape, then create private backup.
                     cloudSyncRepository.restoreLegacySharedMaterials(uid)
                     cloudSyncRepository.uploadSnapshot(uid)
-                    _cloudSyncStatus.value = "پشتیبان‌گیری ابری موفق بود؛ تغییرات بعدی نیز خودکار ارسال می‌شوند."
+                    val publicationStatus = runCatching { withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) } }
+                        .getOrElse { "انتشار خودکار ناموفق بود: ${it.localizedMessage ?: "خطای نامشخص"}" }
+                    _cloudSyncStatus.value = "پشتیبان‌گیری خصوصی موفق بود؛ $publicationStatus"
                 } else {
-                    _cloudSyncStatus.value = "بازیابی اطلاعات از فضای ابری موفق بود؛ تغییرات بعدی خودکار ارسال می‌شوند."
+                    val publicationStatus = runCatching { withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) } }
+                        .getOrElse { "انتشار خودکار ناموفق بود: ${it.localizedMessage ?: "خطای نامشخص"}" }
+                    _cloudSyncStatus.value = "بازیابی اطلاعات از فضای ابری موفق بود؛ $publicationStatus"
                 }
 
                 combine(
@@ -221,7 +225,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 return@collect
                             }
                             cloudSyncRepository.uploadSnapshot(uid)
-                            _cloudSyncStatus.value = "همگام‌سازی ابری موفق — آخرین ارسال انجام شد."
+                            val publicationStatus = runCatching { withContext(Dispatchers.IO) { CloudMaterialsSync.sync(app) } }
+                        .getOrElse { "انتشار خودکار ناموفق بود: ${it.localizedMessage ?: "خطای نامشخص"}" }
+                            _cloudSyncStatus.value = "پشتیبان خصوصی همگام شد؛ $publicationStatus"
                         } catch (e: Exception) {
                             Log.e(TAG, "Teacher cloud backup failed", e)
                             _cloudSyncStatus.value = "همگام‌سازی ناموفق بود: ${e.localizedMessage ?: "خطای نامشخص"}"
