@@ -12,6 +12,7 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import org.json.JSONObject
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -101,6 +102,29 @@ class FirestoreSyncRepository(
         courses.forEach { desired["course_${it.id}"] = mapOf("recordType" to "course") + it.toCloudMap() }
         lectures.forEach { desired["lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap() }
 
+        // Preflight every document before writing anything. Firestore's document
+        // limit is 1 MiB; keep a safety margin for metadata and serialization overhead.
+        desired.forEach { (id, data) ->
+            val bytes = JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
+            check(bytes < 850_000) {
+                "رکورد $id برای یک سند ابری بیش از حد بزرگ است؛ هیچ تغییری در پشتیبان ابری انجام نشد."
+            }
+        }
+
+        // Keep folder metadata in the existing owner document, avoiding new Firebase rule paths.
+        val folderRows = teacherFolderDao?.observeFoldersForBackup()?.filter { it.ownerUid == uid }.orEmpty()
+        val rootData = mapOf<String, Any?>(
+            "schemaVersion" to SCHEMA_VERSION,
+            "ownerUid" to uid,
+            "recordCount" to desired.size,
+            "folders" to folderRows.map { it.toCloudMap() },
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        val rootBytes = JSONObject(rootData).toString().toByteArray(Charsets.UTF_8).size
+        check(rootBytes < 850_000) {
+            "اطلاعات پوشه‌ها برای سند اصلی پشتیبان بیش از حد بزرگ است؛ هیچ تغییری در پشتیبان ابری انجام نشد."
+        }
+
         // Non-destructive backup: upsert current records, but never delete cloud-only
         // records automatically. A local omission may be caused by an incomplete restore.
         desired.entries.chunked(BATCH_LIMIT).forEach { chunk ->
@@ -111,19 +135,8 @@ class FirestoreSyncRepository(
             batch.commit().awaitResult()
         }
 
-        // Keep folder metadata in the existing owner document, avoiding new Firebase rule paths.
-        val folderRows = teacherFolderDao?.observeFoldersForBackup()?.filter { it.ownerUid == uid }.orEmpty()
-
         // Commit the version marker only after all individual records were written.
-        root.set(
-            mapOf(
-                "schemaVersion" to SCHEMA_VERSION,
-                "ownerUid" to uid,
-                "recordCount" to desired.size,
-                "folders" to folderRows.map { it.toCloudMap() },
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-        ).awaitResult()
+        root.set(rootData).awaitResult()
     }
 
     private suspend fun restoreRecordDocuments(uid: String) {
