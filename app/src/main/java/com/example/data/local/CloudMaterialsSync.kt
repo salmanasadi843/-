@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.example.data.repository.FirestoreBatchSizer
 import com.example.ui.screens.AuthPreferences
 import com.example.ui.screens.UserRole
 import com.google.firebase.firestore.FirebaseFirestore
