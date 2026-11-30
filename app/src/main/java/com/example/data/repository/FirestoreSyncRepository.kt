@@ -38,7 +38,6 @@ class FirestoreSyncRepository(
         const val TEACHER_DATA = "teacher_data"
         const val SHARED_MATERIALS = "shared_materials"
         const val RECORDS = "records"
-        const val BATCH_LIMIT = 400
     }
 
     suspend fun restoreFromCloud(uid: String): Boolean {
@@ -127,7 +126,10 @@ class FirestoreSyncRepository(
 
         // Non-destructive backup: upsert current records, but never delete cloud-only
         // records automatically. A local omission may be caused by an incomplete restore.
-        desired.entries.chunked(BATCH_LIMIT).forEach { chunk ->
+        val writeEntries = desired.entries.toList()
+        FirestoreBatchSizer.chunk(writeEntries) { (_, data) ->
+            JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
+        }.forEach { chunk ->
             val batch = firestore.batch()
             chunk.forEach { (id, data) ->
                 batch.set(records.document(id), data)
