@@ -127,9 +127,9 @@ class FirestoreSyncRepository(
         // Non-destructive backup: upsert current records, but never delete cloud-only
         // records automatically. A local omission may be caused by an incomplete restore.
         val writeEntries = desired.entries.toList()
-        FirestoreBatchSizer.chunk(writeEntries) { (_, data) ->
+        FirestoreBatchSizer.chunk(writeEntries, estimatedBytes = { (_, data) ->
             JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
-        }.forEach { chunk ->
+        }).forEach { chunk ->
             val batch = firestore.batch()
             chunk.forEach { (id, data) ->
                 batch.set(records.document(id), data)
