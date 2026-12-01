@@ -386,9 +386,9 @@ object CloudMaterialsSync {
         ensureSmall("فهرست انتشار", indexData)
 
         fun writeBatches(items: List<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any?>>>) {
-            FirestoreBatchSizer.chunk(items) { (_, data) ->
+            FirestoreBatchSizer.chunk(items, estimatedBytes = { (_, data) ->
                 JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
-            }.forEach { group ->
+            }).forEach { group ->
                 val batch = firestore.batch()
                 group.forEach { (ref, data) -> batch.set(ref, data) }
                 Tasks.await(batch.commit())
