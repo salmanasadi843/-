@@ -40,6 +40,12 @@ class FirestoreBatchSizerTest {
 
     @Test
     fun emptyInputProducesNoBatches() {
-        assertEquals(emptyList<List<Int>>(), FirestoreBatchSizer.chunk(emptyList<Int>()) { it })
+        assertEquals(
+            emptyList<List<Int>>(),
+            FirestoreBatchSizer.chunk(
+                items = emptyList<Int>(),
+                estimatedBytes = { it }
+            )
+        )
     }
 }
