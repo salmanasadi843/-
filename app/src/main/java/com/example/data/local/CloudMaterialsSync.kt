@@ -2,6 +2,7 @@ package com.example.data.local
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.example.data.repository.FirestoreBatchSizer
 import com.example.ui.screens.AuthPreferences
 import com.example.ui.screens.UserRole
 import com.google.firebase.firestore.FirebaseFirestore
@@ -385,7 +386,9 @@ object CloudMaterialsSync {
         ensureSmall("فهرست انتشار", indexData)
 
         fun writeBatches(items: List<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any?>>>) {
-            items.chunked(400).forEach { group ->
+            FirestoreBatchSizer.chunk(items, estimatedBytes = { (_, data) ->
+                JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
+            }).forEach { group ->
                 val batch = firestore.batch()
                 group.forEach { (ref, data) -> batch.set(ref, data) }
                 Tasks.await(batch.commit())
