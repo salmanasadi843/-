@@ -154,8 +154,8 @@ class FirestoreSyncRepository(
             ?: throw IllegalStateException(
                 "تعداد رکوردهای پشتیبان مشخص نیست؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
             )
-        check(expectedRecordCount >= 0L && documents.size.toLong() == expectedRecordCount) {
-            "تعداد رکوردهای پشتیبان با فهرست ثبت‌شده مطابقت ندارد؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
+        check(expectedRecordCount >= 0L && documents.size.toLong() >= expectedRecordCount) {
+            "تعداد رکوردهای پشتیبان از حداقل تعداد ثبت‌شده کمتر است؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
         }
 
         val classes = mutableListOf<ClassEntity>()
