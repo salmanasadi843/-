@@ -149,10 +149,18 @@ class FirestoreSyncRepository(
             .awaitResult()
             .documents
 
+        val rootSnapshot = firestore.collection(TEACHER_DATA).document(uid).get().awaitResult()
+        val expectedRecordCount = rootSnapshot.getLong("recordCount")
+            ?: throw IllegalStateException(
+                "تعداد رکوردهای پشتیبان مشخص نیست؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
+            )
+        check(expectedRecordCount >= 0L && documents.size.toLong() >= expectedRecordCount) {
+            "تعداد رکوردهای پشتیبان از حداقل تعداد ثبت‌شده کمتر است؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+
         val classes = mutableListOf<ClassEntity>()
         val courses = mutableListOf<CourseEntity>()
         val lectures = mutableListOf<LectureEntity>()
-        val rootSnapshot = firestore.collection(TEACHER_DATA).document(uid).get().awaitResult()
         val folders = teacherFolderDao?.let {
             (rootSnapshot.get("folders") as? List<*>)?.mapNotNull { value ->
                 (value as? Map<*, *>)?.asStringMap()?.toFolderEntity()
