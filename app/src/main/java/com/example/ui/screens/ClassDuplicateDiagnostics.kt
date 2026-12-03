@@ -9,8 +9,8 @@ import com.example.data.local.LectureEntity
  *
  * This helper never deletes, merges, or changes records. A match is deliberately
  * strict: owner and class metadata, every course, and every lecture field must match.
- * Empty classes are excluded because two newly-created classes may legitimately
- * share a title before either receives content.
+ * Empty classes and legacy rows without a stable owner UID are excluded because
+ * their identity cannot be established safely.
  */
 internal object ClassDuplicateDiagnostics {
 
@@ -27,7 +27,7 @@ internal object ClassDuplicateDiagnostics {
         lectures: List<LectureEntity>
     ): List<List<Long>> {
         val signatures = classes
-            .filter { it.id > 0L }
+            .filter { it.id > 0L && it.ownerUid.isNotBlank() }
             .mapNotNull { clazz ->
                 val classCourses = courses.filter { it.classId == clazz.id }
                 val classLectures = lectures.filter { it.classId == clazz.id }
