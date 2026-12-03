@@ -8,7 +8,7 @@ import com.example.data.local.LectureEntity
  * Read-only diagnostics for possible duplicate local classes.
  *
  * This helper never deletes, merges, or changes records. A match is deliberately
- * strict: owner and class metadata, every course, and every lecture must match.
+ * strict: owner and class metadata, every course, and every lecture field must match.
  * Empty classes are excluded because two newly-created classes may legitimately
  * share a title before either receives content.
  */
@@ -40,7 +40,8 @@ internal object ClassDuplicateDiagnostics {
                         normalize(clazz.teacherName),
                         normalize(clazz.description),
                         normalize(clazz.term),
-                        clazz.classDateMillis.toString()
+                        clazz.classDateMillis.toString(),
+                        clazz.isPublished.toString()
                     ),
                     courses = classCourses.map {
                         listOf(normalize(it.name), normalize(it.teacherName), normalize(it.description))
@@ -51,10 +52,19 @@ internal object ClassDuplicateDiagnostics {
                             normalize(it.courseName),
                             normalize(it.professorName),
                             it.dateMillis.toString(),
+                            it.audioFilePath.orEmpty(),
+                            it.audioUrl.orEmpty(),
+                            it.audioDurationMs.toString(),
                             normalize(it.originalTranscript),
                             normalize(it.transcript),
                             normalize(it.aiSummary.orEmpty()),
-                            normalize(it.tags)
+                            normalize(it.aiKeyPoints.orEmpty()),
+                            normalize(it.aiQuizJson.orEmpty()),
+                            normalize(it.tags),
+                            it.isFavorite.toString(),
+                            it.isPublished.toString(),
+                            it.lastEditedMillis.toString(),
+                            it.sortOrder.toString()
                         )
                     }.sortedBy { it.joinToString("|") }
                 )
