@@ -50,6 +50,22 @@ class ClassDuplicateDiagnosticsTest {
     }
 
     @Test
+    fun `does not group legacy classes without stable owner uid`() {
+        val classes = listOf(
+            ClassEntity(id = 11, name = "فقه", teacherName = "استاد", ownerUid = ""),
+            ClassEntity(id = 12, name = "فقه", teacherName = "استاد", ownerUid = "")
+        )
+        val courses = listOf(
+            CourseEntity(id = 1, classId = 11, name = "بیع"),
+            CourseEntity(id = 2, classId = 12, name = "بیع")
+        )
+
+        assertTrue(
+            ClassDuplicateDiagnostics.findExactContentCandidates(classes, courses, emptyList()).isEmpty()
+        )
+    }
+
+    @Test
     fun `does not classify empty same named classes as duplicates`() {
         val classes = listOf(
             ClassEntity(id = 1, name = "اخلاق", teacherName = "استاد", ownerUid = "teacher-1"),
