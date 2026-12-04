@@ -107,6 +107,15 @@ jobs:
           fi
           echo "Release certificate matches the previously installed app."
 
+      # Preserve the signed APK even if the optional device-emulator smoke test fails.
+      - name: Upload verified signed Release APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: ostadyar-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Install and launch the signed Release APK on Android 12
         uses: reactivecircus/android-emulator-runner@v2
         with:
@@ -119,10 +128,3 @@ jobs:
           script: |
             bash -euo pipefail -c 'APK="app/build/outputs/apk/release/app-release.apk"; PACKAGE="com.aistudio.lecturehub.kqmzv"; echo "=== Install on Android 12 / API 31 ==="; adb install -r "$APK"; echo "=== Installed package ==="; adb shell dumpsys package "$PACKAGE" | grep -E "versionCode=|versionName=|minSdk=|targetSdk="; echo "=== Resolve launcher ==="; adb shell cmd package resolve-activity --brief "$PACKAGE"; echo "=== Launch application ==="; adb shell monkey -p "$PACKAGE" -c android.intent.category.LAUNCHER 1; sleep 5; adb shell pidof "$PACKAGE"; echo "Android 12 install and launch test passed."'
 
-      - name: Upload verified signed Release APK
-        uses: actions/upload-artifact@v6
-        with:
-          name: ostadyar-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
-          if-no-files-found: error
-          retention-days: 7
