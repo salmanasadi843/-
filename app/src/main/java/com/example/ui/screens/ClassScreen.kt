@@ -163,6 +163,16 @@ fun ClassScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
                     }
+                },
+                actions = {
+                    if (canManageClasses && teacherKey == null) {
+                        TextButton(onClick = {
+                            val report = ClassDuplicateReport.create(allClasses, allCourses, allLectures, ownerUid)
+                            ClassDuplicateReport.share(context, report)
+                        }) {
+                            Text("گزارش کلاس‌ها")
+                        }
+                    }
                 }
             )
         },
