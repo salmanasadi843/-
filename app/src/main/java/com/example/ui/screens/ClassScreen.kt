@@ -220,6 +220,19 @@ fun ClassScreen(
                 contentPadding = PaddingValues(16.dp, 12.dp, 16.dp, 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (canManageClasses && teacherKey == null) {
+                    item(key = "class-diagnostics-report") {
+                        OutlinedButton(
+                            onClick = {
+                                val report = ClassDuplicateReport.create(allClasses, allCourses, allLectures, ownerUid)
+                                ClassDuplicateReport.share(context, report)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("تهیه و ارسال گزارش کلاس‌ها")
+                        }
+                    }
+                }
                 if (canManageSelectedTeacher) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
