@@ -60,6 +60,10 @@ interface LectureDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAllForRestore(items: List<LectureEntity>)
 
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMissingFromBackup(items: List<LectureEntity>): List<Long>
+
     @Query("DELETE FROM lectures")
     suspend fun clearForRestore()
 

@@ -21,6 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClassEntity
+import com.example.data.local.CourseEntity
+import com.example.data.local.LectureEntity
 import com.example.data.local.AppDatabase
 import com.example.data.local.TeacherFolderEntity
 import kotlinx.coroutines.launch
@@ -40,6 +42,8 @@ fun ClassScreen(
     val canManageClasses = userRole == UserRole.TEACHER || AuthPreferences.isPrimaryTeacher(context)
     val canCreateInSelectedTeacher = canManageClasses && (teacherKey == null || teacherKey == ownerUid)
     val allClasses by viewModel.repository.allClasses.collectAsState(initial = emptyList())
+    val allCourses by viewModel.repository.allCoursesDetailed.collectAsState(initial = emptyList())
+    val allLectures by viewModel.repository.allLectures.collectAsState(initial = emptyList())
     // Never expose teacher-local or unpublished classes in student mode.
     val studentSyncStatus by viewModel.studentMaterialsSyncStatus.collectAsState()
     val studentFeedReady = canManageClasses || (
@@ -60,17 +64,9 @@ fun ClassScreen(
         val foreignPositiveClasses = allClasses.filter {
             it.id > 0L && it.ownerUid.isNotBlank() && it.ownerUid != ownerUid
         }
-        val sharedClasses = allClasses.filter { it.id < 0L && it.isPublished }
-            .distinctBy {
-                listOf(it.name, it.teacherName, it.term)
-                    .joinToString("|") { value ->
-                        value.trim().lowercase()
-                            .replace('ي', 'ی')
-                            .replace('ك', 'ک')
-                            .replace(Regex("[\\u200c\\u200d]"), "")
-                            .replace(Regex("\\s+"), " ")
-                    }
-            }
+        val sharedClasses = allClasses.filter { candidate -> candidate.id < 0L && candidate.isPublished &&
+            ownedClasses.none { local -> isPublishedMirrorOfOwnedClass(candidate, local, allCourses, allLectures) }
+        }
         ownedClasses + foreignPositiveClasses + sharedClasses
     }
     val folderPrefs = remember(ownerUid) {
@@ -136,7 +132,7 @@ fun ClassScreen(
     val visibleOwnedClasses = classes.filter {
         it.id > 0L &&
             (it.ownerUid == ownerUid || it.ownerUid.isBlank()) &&
-            (teacherKey != null || it.folderId == selectedFolderId)
+            it.folderId == selectedFolderId
     }
     val canManageSelectedTeacher = canManageClasses &&
         (teacherKey == null || teacherKey == ownerUid)
@@ -166,6 +162,16 @@ fun ClassScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "بازگشت")
+                    }
+                },
+                actions = {
+                    if (canManageClasses && teacherKey == null) {
+                        TextButton(onClick = {
+                            val report = ClassDuplicateReport.create(allClasses, allCourses, allLectures, ownerUid)
+                            ClassDuplicateReport.share(context, report)
+                        }) {
+                            Text("گزارش کلاس‌ها")
+                        }
                     }
                 }
             )
@@ -215,6 +221,19 @@ fun ClassScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (canManageClasses && teacherKey == null) {
+                    item(key = "class-diagnostics-report") {
+                        OutlinedButton(
+                            onClick = {
+                                val report = ClassDuplicateReport.create(allClasses, allCourses, allLectures, ownerUid)
+                                ClassDuplicateReport.share(context, report)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("تهیه و ارسال گزارش کلاس‌ها")
+                        }
+                    }
+                }
+                if (canManageSelectedTeacher) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
