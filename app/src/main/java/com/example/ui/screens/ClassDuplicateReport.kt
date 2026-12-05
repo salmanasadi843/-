@@ -32,7 +32,7 @@ internal object ClassDuplicateReport {
             val courseIds = courseIdsByClass[clazz.id].orEmpty()
             return lectures.filter { lecture ->
                 lecture.classId == clazz.id ||
-                    (lecture.classId == null && lecture.courseId in courseIds)
+                    (lecture.classId == null && lecture.courseId != null && lecture.courseId in courseIds)
             }.distinctBy { it.id }
         }
         return buildString {
