@@ -396,8 +396,23 @@ class FirestoreSyncRepository(
                 "مالکیت یا شناسهٔ یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
             }
             val folderIds = folders.map { it.id }.toSet()
-            check(folders.all { it.parentFolderId == null || it.parentFolderId in folderIds }) {
-                "ارتباط پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            check(folders.all {
+                it.name.isNotBlank() &&
+                    it.parentFolderId != it.id &&
+                    (it.parentFolderId == null || it.parentFolderId in folderIds)
+            }) {
+                "نام یا ارتباط والد یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+            val folderById = folders.associateBy { it.id }
+            folders.forEach { start ->
+                val visited = mutableSetOf<Long>()
+                var cursor: Long? = start.id
+                while (cursor != null) {
+                    check(visited.add(cursor)) {
+                        "ساختار پوشه‌های پشتیبان دارای چرخه است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                    }
+                    cursor = folderById[cursor]?.parentFolderId
+                }
             }
         }
         if (privateOwnerUid != null) {
