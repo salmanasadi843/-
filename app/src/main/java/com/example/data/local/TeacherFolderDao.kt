@@ -19,6 +19,9 @@ interface TeacherFolderDao {
     @Query("SELECT * FROM teacher_folders WHERE id = :id AND ownerUid = :ownerUid")
     suspend fun getOwnedFolder(id: Long, ownerUid: String): TeacherFolderEntity?
 
+    @Query("SELECT * FROM teacher_folders WHERE id = :id")
+    suspend fun getById(id: Long): TeacherFolderEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(folder: TeacherFolderEntity): Long
 
