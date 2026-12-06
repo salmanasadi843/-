@@ -49,7 +49,8 @@ internal fun isPublishedMirrorOfOwnedClass(
         .replace(Regex("[\\u200c\\u200d]"), "")
         .replace(Regex("\\s+"), " ")
     return listOf(shared.name, shared.teacherName, shared.term).map(::norm) ==
-        listOf(owned.name, owned.teacherName, owned.term).map(::norm)
+        listOf(owned.name, owned.teacherName, owned.term).map(::norm) &&
+        shared.classDateMillis == owned.classDateMillis
 }
 
 
@@ -74,14 +75,19 @@ internal fun mergePublishedMirrorSessions(
             lecture.tags.length + (lecture.audioUrl?.length ?: 0) +
             (lecture.audioFilePath?.length ?: 0)
 
-    val remainingShared = sharedSessions.groupBy(::identity)
-        .mapValues { (_, copies) -> copies.maxByOrNull(::contentScore)!! }
-        .toMutableMap()
+    // Pair copies one-to-one. Multiple independent sessions with the same title,
+    // course, and date must remain separate rather than being collapsed together.
+    val remainingShared = sharedSessions.toMutableList()
     val mergedLocal = localSessions.map { local ->
-        val shared = remainingShared.remove(identity(local))
-        if (shared != null && contentScore(shared) > contentScore(local)) shared else local
+        val matchIndex = remainingShared.indexOfFirst { identity(it) == identity(local) }
+        if (matchIndex < 0) {
+            local
+        } else {
+            val shared = remainingShared.removeAt(matchIndex)
+            if (contentScore(shared) > contentScore(local)) shared else local
+        }
     }
-    return mergedLocal + remainingShared.values
+    return mergedLocal + remainingShared
 }
 
 private const val UNFILED_TEACHERS_KEY = "__unfiled_teachers__"
