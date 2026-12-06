@@ -248,7 +248,6 @@ fun ClassSessionsScreen(
                                     Icon(Icons.Default.Delete, contentDescription = "حذف جلسه")
                                 }
                             }
-                        }
                         } else if (canManageSessions) {
                             Text(
                                 "جلسه منتشرشده • فقط مشاهده",
