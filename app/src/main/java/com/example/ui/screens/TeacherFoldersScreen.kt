@@ -48,9 +48,15 @@ internal fun isPublishedMirrorOfOwnedClass(
         .replace('ي', 'ی').replace('ك', 'ک').replace('ى', 'ی')
         .replace(Regex("[\\u200c\\u200d]"), "")
         .replace(Regex("\\s+"), " ")
-    return listOf(shared.name, shared.teacherName, shared.term).map(::norm) ==
-        listOf(owned.name, owned.teacherName, owned.term).map(::norm) &&
+    val sameTextIdentity =
+        listOf(shared.name, shared.teacherName, shared.term).map(::norm) ==
+            listOf(owned.name, owned.teacherName, owned.term).map(::norm)
+    // Older shared-materials records may not contain classDateMillis and are
+    // imported as 0. Treat that value as unknown, but never ignore a conflict
+    // when both records carry an actual class date.
+    val dateCompatible = shared.classDateMillis <= 0L || owned.classDateMillis <= 0L ||
         shared.classDateMillis == owned.classDateMillis
+    return sameTextIdentity && dateCompatible
 }
 
 
