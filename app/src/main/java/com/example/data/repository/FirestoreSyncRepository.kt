@@ -90,7 +90,11 @@ class FirestoreSyncRepository(
     suspend fun uploadSnapshot(uid: String) {
         // Shared published records are imported with negative IDs. They belong to
         // their original teachers and must never enter this account's private backup.
-        val classes = classDao.getAllForBackup().filter { it.id > 0L && (it.ownerUid == uid || it.ownerUid.isBlank()) }
+        val allPositiveClasses = classDao.getAllForBackup().filter { it.id > 0L }
+        check(allPositiveClasses.none { it.ownerUid.isBlank() }) {
+            "چند کلاس هنوز مالک مشخصی ندارند؛ برای جلوگیری از انتساب اشتباه، پشتیبان‌گیری خصوصی متوقف شد و اطلاعات محلی حفظ شد."
+        }
+        val classes = allPositiveClasses.filter { it.ownerUid == uid }
         val ownedClassIds = classes.map { it.id }.toSet()
         val courses = courseDao.getAllForBackup().filter {
             it.id > 0L && it.classId in ownedClassIds
@@ -299,10 +303,10 @@ class FirestoreSyncRepository(
         val classes = incomingClasses.map { item ->
             if (privateOwnerUid == null) item
             else {
-                check(item.ownerUid.isBlank() || item.ownerUid == privateOwnerUid) {
-                    "یکی از کلاس‌های پشتیبان متعلق به حساب دیگری است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                check(item.ownerUid == privateOwnerUid) {
+                    "مالک یکی از کلاس‌های پشتیبان مشخص نیست یا با حساب فعلی مطابقت ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
                 }
-                if (item.ownerUid.isBlank()) item.copy(ownerUid = privateOwnerUid) else item
+                item
             }
         }
 
@@ -343,8 +347,19 @@ class FirestoreSyncRepository(
             check(folders.all { it.parentFolderId == null || it.parentFolderId in folderIds }) {
                 "ارتباط پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
             }
+        }
+        if (privateOwnerUid != null) {
+            val folderIds = folders.map { it.id }.toSet()
             check(classes.all { it.folderId == null || it.folderId in folderIds }) {
-                "یکی از کلاس‌ها به پوشهٔ ناموجود متصل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                "یکی از کلاس‌ها به پوشهٔ ناموجود یا مالک نامشخص متصل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+            folders.forEach { incoming ->
+                val existing = teacherFolderDao?.getById(incoming.id)
+                if (existing != null) {
+                    check(existing.ownerUid == privateOwnerUid) {
+                        "شناسهٔ یکی از پوشه‌ها در گوشی متعلق به حساب دیگری است؛ بازیابی متوقف شد."
+                    }
+                }
             }
         }
 
@@ -352,7 +367,7 @@ class FirestoreSyncRepository(
         classes.forEach { incoming ->
             val existing = classDao.getById(incoming.id)
             if (existing != null && privateOwnerUid != null) {
-                check(existing.ownerUid.isBlank() || existing.ownerUid == privateOwnerUid) {
+                check(existing.ownerUid == privateOwnerUid) {
                     "شناسهٔ یکی از کلاس‌ها در گوشی متعلق به حساب دیگری است؛ بازیابی متوقف شد."
                 }
             }
