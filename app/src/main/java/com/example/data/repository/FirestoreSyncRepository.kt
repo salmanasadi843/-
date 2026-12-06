@@ -411,6 +411,12 @@ class FirestoreSyncRepository(
                     check(existing.ownerUid == privateOwnerUid) {
                         "شناسهٔ یکی از پوشه‌ها در گوشی متعلق به حساب دیگری است؛ بازیابی متوقف شد."
                     }
+                    check(
+                        existing.name == incoming.name &&
+                            existing.parentFolderId == incoming.parentFolderId
+                    ) {
+                        "شناسهٔ یکی از پوشه‌ها در گوشی به پوشه‌ای با نام یا والد متفاوت تعلق دارد؛ برای جلوگیری از اتصال اشتباه کلاس‌ها، بازیابی متوقف شد."
+                    }
                 }
             }
         }
