@@ -37,7 +37,8 @@ class FirestoreSyncRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     private companion object {
-        const val SCHEMA_VERSION = 2L
+        const val SCHEMA_VERSION = 3L
+        const val PREVIOUS_SCHEMA_VERSION = 2L
         const val LEGACY_SCHEMA_VERSION = 1L
         const val TEACHER_DATA = "teacher_data"
         const val SHARED_MATERIALS = "shared_materials"
@@ -57,7 +58,11 @@ class FirestoreSyncRepository(
                 true
             }
             SCHEMA_VERSION -> {
-                restoreRecordDocuments(uid)
+                restoreRecordDocuments(uid, requireManifest = true)
+                true
+            }
+            PREVIOUS_SCHEMA_VERSION -> {
+                restoreRecordDocuments(uid, requireManifest = false)
                 true
             }
             else -> throw IllegalStateException(
@@ -181,7 +186,7 @@ class FirestoreSyncRepository(
         root.set(rootData).awaitResult()
     }
 
-    private suspend fun restoreRecordDocuments(uid: String) {
+    private suspend fun restoreRecordDocuments(uid: String, requireManifest: Boolean) {
         val rootSnapshot = firestore.collection(TEACHER_DATA).document(uid).get().awaitResult()
         val rootOwnerUid = rootSnapshot.getString("ownerUid")
         check(rootOwnerUid == uid) {
@@ -203,6 +208,11 @@ class FirestoreSyncRepository(
             .documents
 
         val snapshotId = rootSnapshot.getString("snapshotId")
+        if (requireManifest) {
+            check(!snapshotId.isNullOrBlank()) {
+                "نسل جدید پشتیبان فاقد شناسهٔ نسل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+        }
         val documents = if (!snapshotId.isNullOrBlank()) {
             val rawIds = rootSnapshot.get("recordIds") as? List<*>
                 ?: throw IllegalStateException(
