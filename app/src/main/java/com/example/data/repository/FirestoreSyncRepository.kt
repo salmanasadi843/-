@@ -196,8 +196,8 @@ class FirestoreSyncRepository(
             }
         } else {
             // Compatibility path for schema-v2 backups created before snapshot manifests.
-            check(allDocuments.size.toLong() >= expectedRecordCount) {
-                "تعداد رکوردهای پشتیبان قدیمی کمتر از مقدار ثبت‌شده است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            check(allDocuments.size.toLong() == expectedRecordCount) {
+                "تعداد رکوردهای پشتیبان قدیمی با مقدار ثبت‌شده برابر نیست؛ چون نسل دقیق رکوردها قابل تشخیص نیست، اطلاعات محلی دست‌نخورده باقی ماند."
             }
             allDocuments
         }
@@ -205,12 +205,18 @@ class FirestoreSyncRepository(
         val classes = mutableListOf<ClassEntity>()
         val courses = mutableListOf<CourseEntity>()
         val lectures = mutableListOf<LectureEntity>()
-        val folders = (rootSnapshot.get("folders") as? List<*>)?.map { value ->
+        val rawFolders = rootSnapshot.get("folders") as? List<*>
+            ?: if (!snapshotId.isNullOrBlank()) {
+                throw IllegalStateException(
+                    "فهرست پوشه‌های این نسل پشتیبان موجود نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                )
+            } else emptyList<Any?>()
+        val folders = rawFolders.map { value ->
             (value as? Map<*, *>)?.asStringMap()?.toFolderEntity()
                 ?: throw IllegalStateException(
                     "ساختار یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
                 )
-        }.orEmpty()
+        }
 
         documents.forEach { document ->
             val data = document.data ?: throw IllegalStateException(
