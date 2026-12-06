@@ -396,6 +396,10 @@ class FirestoreSyncRepository(
                 "مالکیت یا شناسهٔ یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
             }
             val folderIds = folders.map { it.id }.toSet()
+            check(folders.groupBy { Triple(it.ownerUid, it.parentFolderId, it.name) }
+                .values.all { it.size == 1 }) {
+                "پشتیبان ابری شامل پوشه‌های هم‌نام در یک مسیر است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
             check(folders.all {
                 it.name.isNotBlank() &&
                     it.parentFolderId != it.id &&
@@ -421,6 +425,12 @@ class FirestoreSyncRepository(
                 "یکی از کلاس‌ها به پوشهٔ ناموجود یا مالک نامشخص متصل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
             }
             folders.forEach { incoming ->
+                val samePath = teacherFolderDao?.findByOwnerParentAndName(
+                    incoming.ownerUid, incoming.parentFolderId, incoming.name
+                ).orEmpty()
+                check(samePath.size <= 1 && samePath.all { it.id == incoming.id }) {
+                    "در گوشی پوشه‌ای با همین نام و مسیر اما شناسه‌ای متفاوت وجود دارد؛ برای جلوگیری از اتصال اشتباه کلاس‌ها، بازیابی متوقف شد."
+                }
                 val existing = teacherFolderDao?.getById(incoming.id)
                 if (existing != null) {
                     check(existing.ownerUid == privateOwnerUid) {
