@@ -53,6 +53,38 @@ internal fun isPublishedMirrorOfOwnedClass(
         listOf(owned.name, owned.teacherName, owned.term).map(::norm)
 }
 
+
+/** Combines an owned class's local sessions with its read-only published mirror.
+ * Matching copies are represented once, preferring the richer record; unmatched
+ * published sessions remain visible and retain their original read-only IDs.
+ */
+internal fun mergePublishedMirrorSessions(
+    localSessions: List<LectureEntity>,
+    sharedSessions: List<LectureEntity>
+): List<LectureEntity> {
+    fun normalize(value: String) = value.trim().lowercase()
+        .replace('ي', 'ی').replace('ك', 'ک').replace('ى', 'ی')
+        .replace(Regex("[\\u200c\\u200d]"), "")
+        .replace(Regex("\\s+"), " ")
+    fun identity(lecture: LectureEntity) = listOf(
+        normalize(lecture.title), normalize(lecture.courseName), lecture.dateMillis.toString()
+    ).joinToString("|")
+    fun contentScore(lecture: LectureEntity) =
+        lecture.originalTranscript.length + lecture.transcript.length +
+            (lecture.aiSummary?.length ?: 0) + (lecture.aiKeyPoints?.length ?: 0) +
+            lecture.tags.length + (lecture.audioUrl?.length ?: 0) +
+            (lecture.audioFilePath?.length ?: 0)
+
+    val remainingShared = sharedSessions.groupBy(::identity)
+        .mapValues { (_, copies) -> copies.maxByOrNull(::contentScore)!! }
+        .toMutableMap()
+    val mergedLocal = localSessions.map { local ->
+        val shared = remainingShared.remove(identity(local))
+        if (shared != null && contentScore(shared) > contentScore(local)) shared else local
+    }
+    return mergedLocal + remainingShared.values
+}
+
 private const val UNFILED_TEACHERS_KEY = "__unfiled_teachers__"
 
 private data class TeacherFolderRow(
