@@ -105,10 +105,31 @@ class FirestoreSyncRepository(
         val root = firestore.collection(TEACHER_DATA).document(uid)
         val records = root.collection(RECORDS)
         val snapshotId = UUID.randomUUID().toString()
+        val classIds = classes.map { it.id }.toSet()
+        val courseById = courses.associateBy { it.id }
+        check(courses.all { it.classId in classIds }) {
+            "ارتباط یکی از درس‌ها با کلاس مالک معتبر نیست؛ پشتیبان ابری تغییر نکرد."
+        }
+        check(lectures.all { lecture ->
+            val classId = lecture.classId
+            classId != null && classId in classIds &&
+                (lecture.courseId == null || courseById[lecture.courseId]?.classId == classId)
+        }) {
+            "ارتباط یکی از جلسات با کلاس یا درس معتبر نیست؛ پشتیبان ابری تغییر نکرد."
+        }
+
+        // Every generation gets immutable document IDs. An interrupted upload can
+        // never overwrite the generation still referenced by the root manifest.
         val desired = linkedMapOf<String, Map<String, Any?>>()
-        classes.forEach { desired["class_${it.id}"] = mapOf("recordType" to "class") + it.toCloudMap() }
-        courses.forEach { desired["course_${it.id}"] = mapOf("recordType" to "course") + it.toCloudMap() }
-        lectures.forEach { desired["lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap() }
+        classes.forEach {
+            desired["${snapshotId}__class_${it.id}"] = mapOf("recordType" to "class") + it.toCloudMap()
+        }
+        courses.forEach {
+            desired["${snapshotId}__course_${it.id}"] = mapOf("recordType" to "course") + it.toCloudMap()
+        }
+        lectures.forEach {
+            desired["${snapshotId}__lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap()
+        }
         val snapshotRecords = desired.mapValues { (_, data) -> data + ("snapshotId" to snapshotId) }
 
         // Preflight every document before writing anything. Firestore's document
@@ -229,21 +250,30 @@ class FirestoreSyncRepository(
             when (data["recordType"] as? String) {
                 "class" -> {
                     val entity = data.toClassEntity()
-                    check(document.id == "class_${entity.id}") {
+                    val expectedDocumentId = if (snapshotId.isNullOrBlank()) {
+                        "class_${entity.id}"
+                    } else "${snapshotId}__class_${entity.id}"
+                    check(document.id == expectedDocumentId) {
                         "شناسه سند کلاس با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
                     }
                     classes += entity
                 }
                 "course" -> {
                     val entity = data.toCourseEntity()
-                    check(document.id == "course_${entity.id}") {
+                    val expectedDocumentId = if (snapshotId.isNullOrBlank()) {
+                        "course_${entity.id}"
+                    } else "${snapshotId}__course_${entity.id}"
+                    check(document.id == expectedDocumentId) {
                         "شناسه سند درس با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
                     }
                     courses += entity
                 }
                 "lecture" -> {
                     val entity = data.toLectureEntity()
-                    check(document.id == "lecture_${entity.id}") {
+                    val expectedDocumentId = if (snapshotId.isNullOrBlank()) {
+                        "lecture_${entity.id}"
+                    } else "${snapshotId}__lecture_${entity.id}"
+                    check(document.id == expectedDocumentId) {
                         "شناسه سند جلسه با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
                     }
                     lectures += entity
