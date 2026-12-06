@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import com.example.data.local.ClassEntity
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -45,4 +46,30 @@ class PublishedClassMirrorTest {
         val shared = owned.copy(id = -40L, isPublished = false)
         assertFalse(isPublishedMirrorOfOwnedClass(shared, owned))
     }
+    @Test
+    fun `keeps newly published sessions and prefers richer mirror copies`() {
+        val local = LectureEntity(
+            id = 1L, title = "جلسه اول", courseName = "بیع",
+            professorName = "استاد معتمدی", classId = 10L,
+            dateMillis = 100L, transcript = "متن کوتاه"
+        )
+        val richerSharedCopy = local.copy(
+            id = -1L, classId = -10L, transcript = "متن کامل‌تر و مفصل‌تر"
+        )
+        val newSharedSession = LectureEntity(
+            id = -2L, title = "جلسه دوم", courseName = "بیع",
+            professorName = "استاد معتمدی", classId = -10L,
+            dateMillis = 200L
+        )
+
+        val result = mergePublishedMirrorSessions(
+            localSessions = listOf(local),
+            sharedSessions = listOf(richerSharedCopy, newSharedSession)
+        )
+
+        assertEquals(2, result.size)
+        assertEquals(-1L, result.first { it.title == "جلسه اول" }.id)
+        assertEquals(-2L, result.first { it.title == "جلسه دوم" }.id)
+    }
+
 }
