@@ -57,6 +57,9 @@ class PublishedClassMirrorTest {
         val richerSharedCopy = local.copy(
             id = -1L, classId = -10L, transcript = "متن کامل‌تر و مفصل‌تر"
         )
+        val independentSameTitleSession = local.copy(
+            id = -3L, classId = -10L, transcript = "جلسه مستقل هم‌عنوان"
+        )
         val newSharedSession = LectureEntity(
             id = -2L, title = "جلسه دوم", courseName = "بیع",
             professorName = "استاد معتمدی", classId = -10L,
@@ -65,12 +68,13 @@ class PublishedClassMirrorTest {
 
         val result = mergePublishedMirrorSessions(
             localSessions = listOf(local),
-            sharedSessions = listOf(richerSharedCopy, newSharedSession)
+            sharedSessions = listOf(richerSharedCopy, independentSameTitleSession, newSharedSession)
         )
 
-        assertEquals(2, result.size)
-        assertEquals(-1L, result.first { it.title == "جلسه اول" }.id)
-        assertEquals(-2L, result.first { it.title == "جلسه دوم" }.id)
+        assertEquals(3, result.size)
+        assertEquals(-1L, result.first { it.id == -1L }.id)
+        assertTrue(result.any { it.id == -3L })
+        assertTrue(result.any { it.id == -2L })
     }
 
 }
