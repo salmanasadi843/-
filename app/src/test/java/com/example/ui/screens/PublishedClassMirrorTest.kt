@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import com.example.data.local.ClassEntity
+import com.example.data.local.LectureEntity
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -18,7 +19,7 @@ class PublishedClassMirrorTest {
     }
 
     @Test
-    fun `recognizes same class even when published session count differs`() {
+    fun `matches class identity regardless of published session count`() {
         val owned = ClassEntity(
             id = 20L, name = "خارج فقه", teacherName = "استاد معتمدی",
             term = "1405", ownerUid = "teacher-uid"
