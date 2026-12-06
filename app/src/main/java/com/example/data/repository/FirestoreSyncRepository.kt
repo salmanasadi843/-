@@ -200,14 +200,19 @@ class FirestoreSyncRepository(
             "تعداد رکوردهای پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
         }
 
-        val allDocuments = firestore.collection(TEACHER_DATA)
+        val records = firestore.collection(TEACHER_DATA)
             .document(uid)
             .collection(RECORDS)
-            .get()
-            .awaitResult()
-            .documents
-
         val snapshotId = rootSnapshot.getString("snapshotId")
+        // Generation-tagged backups are queried by their manifest ID so older,
+        // intentionally retained generations do not inflate every restore read.
+        val allDocuments = if (!snapshotId.isNullOrBlank()) {
+            records.whereEqualTo("snapshotId", snapshotId).get().awaitResult().documents
+        } else {
+            // Schema-v2 compatibility has no generation tag and must inspect all
+            // documents to reject ambiguous stale-record collections.
+            records.get().awaitResult().documents
+        }
         if (requireManifest) {
             check(!snapshotId.isNullOrBlank()) {
                 "نسل جدید پشتیبان فاقد شناسهٔ نسل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
@@ -223,7 +228,7 @@ class FirestoreSyncRepository(
                     "شناسه‌ای در فهرست پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
                 )
             }
-            val actual = allDocuments.filter { it.getString("snapshotId") == snapshotId }
+            val actual = allDocuments
             PrivateBackupManifest.validate(
                 snapshotId = snapshotId,
                 expectedRecordCount = expectedRecordCount,
