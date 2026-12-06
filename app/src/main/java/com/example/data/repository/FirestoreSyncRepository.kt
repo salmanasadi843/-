@@ -364,9 +364,12 @@ class FirestoreSyncRepository(
             }
         }
 
-        check(classes.all { it.id > 0L } && courses.all { it.id > 0L } && lectures.all { it.id > 0L }) {
-            "شناسه یکی از رکوردهای پشتیبان ابری معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
-        }
+        BackupRecordIdPolicy.validate(
+            privateOwnerUid = privateOwnerUid,
+            classIds = classes.map { it.id },
+            courseIds = courses.map { it.id },
+            lectureIds = lectures.map { it.id }
+        )
         check(classes.map { it.id }.distinct().size == classes.size &&
             courses.map { it.id }.distinct().size == courses.size &&
             lectures.map { it.id }.distinct().size == lectures.size
