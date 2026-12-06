@@ -1,5 +1,7 @@
 package com.example.data.repository
 
+import androidx.room.withTransaction
+import com.example.data.local.AppDatabase
 import com.example.data.local.ClassDao
 import com.example.data.local.ClassEntity
 import com.example.data.local.CourseDao
@@ -13,6 +15,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import org.json.JSONObject
+import java.util.UUID
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -29,6 +32,7 @@ class FirestoreSyncRepository(
     private val lectureDao: LectureDao,
     private val classDao: ClassDao,
     private val courseDao: CourseDao,
+    private val database: AppDatabase,
     private val teacherFolderDao: TeacherFolderDao? = null,
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
@@ -48,7 +52,7 @@ class FirestoreSyncRepository(
         return when (snapshot.getLong("schemaVersion")) {
             LEGACY_SCHEMA_VERSION -> {
                 // Validate and restore the old snapshot before migrating it.
-                restoreSnapshot(snapshot, requireAllCollections = true)
+                restoreSnapshot(snapshot, requireAllCollections = true, privateOwnerUid = uid)
                 uploadSnapshot(uid)
                 true
             }
@@ -76,7 +80,7 @@ class FirestoreSyncRepository(
         ) return false
 
         return try {
-            restoreSnapshot(snapshot, requireAllCollections = true)
+            restoreSnapshot(snapshot, requireAllCollections = true, privateOwnerUid = null)
             true
         } catch (_: IllegalStateException) {
             false
@@ -96,14 +100,16 @@ class FirestoreSyncRepository(
 
         val root = firestore.collection(TEACHER_DATA).document(uid)
         val records = root.collection(RECORDS)
+        val snapshotId = UUID.randomUUID().toString()
         val desired = linkedMapOf<String, Map<String, Any?>>()
         classes.forEach { desired["class_${it.id}"] = mapOf("recordType" to "class") + it.toCloudMap() }
         courses.forEach { desired["course_${it.id}"] = mapOf("recordType" to "course") + it.toCloudMap() }
         lectures.forEach { desired["lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap() }
+        val snapshotRecords = desired.mapValues { (_, data) -> data + ("snapshotId" to snapshotId) }
 
         // Preflight every document before writing anything. Firestore's document
         // limit is 1 MiB; keep a safety margin for metadata and serialization overhead.
-        desired.forEach { (id, data) ->
+        snapshotRecords.forEach { (id, data) ->
             val bytes = JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
             check(bytes < 850_000) {
                 "رکورد $id برای یک سند ابری بیش از حد بزرگ است؛ هیچ تغییری در پشتیبان ابری انجام نشد."
@@ -115,7 +121,9 @@ class FirestoreSyncRepository(
         val rootData = mapOf<String, Any?>(
             "schemaVersion" to SCHEMA_VERSION,
             "ownerUid" to uid,
-            "recordCount" to desired.size,
+            "recordCount" to snapshotRecords.size,
+            "snapshotId" to snapshotId,
+            "recordIds" to snapshotRecords.keys.toList(),
             "folders" to folderRows.map { it.toCloudMap() },
             "updatedAt" to FieldValue.serverTimestamp()
         )
@@ -126,7 +134,7 @@ class FirestoreSyncRepository(
 
         // Non-destructive backup: upsert current records, but never delete cloud-only
         // records automatically. A local omission may be caused by an incomplete restore.
-        val writeEntries = desired.entries.toList()
+        val writeEntries = snapshotRecords.entries.toList()
         FirestoreBatchSizer.chunk(writeEntries, estimatedBytes = { (_, data) ->
             JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
         }).forEach { chunk ->
@@ -142,29 +150,66 @@ class FirestoreSyncRepository(
     }
 
     private suspend fun restoreRecordDocuments(uid: String) {
-        val documents = firestore.collection(TEACHER_DATA)
+        val rootSnapshot = firestore.collection(TEACHER_DATA).document(uid).get().awaitResult()
+        val rootOwnerUid = rootSnapshot.getString("ownerUid")
+        check(rootOwnerUid == uid) {
+            "مالک پشتیبان ابری با حساب فعلی مطابقت ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+        val expectedRecordCount = rootSnapshot.getLong("recordCount")
+            ?: throw IllegalStateException(
+                "تعداد رکوردهای پشتیبان مشخص نیست؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
+            )
+        check(expectedRecordCount >= 0L) {
+            "تعداد رکوردهای پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+
+        val allDocuments = firestore.collection(TEACHER_DATA)
             .document(uid)
             .collection(RECORDS)
             .get()
             .awaitResult()
             .documents
 
-        val rootSnapshot = firestore.collection(TEACHER_DATA).document(uid).get().awaitResult()
-        val expectedRecordCount = rootSnapshot.getLong("recordCount")
-            ?: throw IllegalStateException(
-                "تعداد رکوردهای پشتیبان مشخص نیست؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
+        val snapshotId = rootSnapshot.getString("snapshotId")
+        val documents = if (!snapshotId.isNullOrBlank()) {
+            val rawIds = rootSnapshot.get("recordIds") as? List<*>
+                ?: throw IllegalStateException(
+                    "فهرست شناسه‌های نسل پشتیبان ناقص است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                )
+            val expectedIds = rawIds.map {
+                it as? String ?: throw IllegalStateException(
+                    "شناسه‌ای در فهرست پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                )
+            }
+            val actual = allDocuments.filter { it.getString("snapshotId") == snapshotId }
+            PrivateBackupManifest.validate(
+                snapshotId = snapshotId,
+                expectedRecordCount = expectedRecordCount,
+                expectedRecordIds = expectedIds,
+                actualSnapshotIds = actual.associate { it.id to (it.getString("snapshotId") ?: "") }
             )
-        check(expectedRecordCount >= 0L && documents.size.toLong() >= expectedRecordCount) {
-            "تعداد رکوردهای پشتیبان از حداقل تعداد ثبت‌شده کمتر است؛ برای جلوگیری از بازیابی ناقص، اطلاعات محلی دست‌نخورده باقی ماند."
+            val byId = actual.associateBy { it.id }
+            expectedIds.map { id ->
+                byId[id] ?: throw IllegalStateException(
+                    "رکورد $id از نسل پشتیبان دریافت نشد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                )
+            }
+        } else {
+            // Compatibility path for schema-v2 backups created before snapshot manifests.
+            check(allDocuments.size.toLong() >= expectedRecordCount) {
+                "تعداد رکوردهای پشتیبان قدیمی کمتر از مقدار ثبت‌شده است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+            allDocuments
         }
 
         val classes = mutableListOf<ClassEntity>()
         val courses = mutableListOf<CourseEntity>()
         val lectures = mutableListOf<LectureEntity>()
-        val folders = teacherFolderDao?.let {
-            (rootSnapshot.get("folders") as? List<*>)?.mapNotNull { value ->
-                (value as? Map<*, *>)?.asStringMap()?.toFolderEntity()
-            }.orEmpty()
+        val folders = (rootSnapshot.get("folders") as? List<*>)?.map { value ->
+            (value as? Map<*, *>)?.asStringMap()?.toFolderEntity()
+                ?: throw IllegalStateException(
+                    "ساختار یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                )
         }.orEmpty()
 
         documents.forEach { document ->
@@ -172,24 +217,45 @@ class FirestoreSyncRepository(
                 "یکی از رکوردهای پشتیبان ابری خالی است؛ اطلاعات محلی دست‌نخورده باقی ماند."
             )
             when (data["recordType"] as? String) {
-                "class" -> classes += data.toClassEntity()
-                "course" -> courses += data.toCourseEntity()
-                "lecture" -> lectures += data.toLectureEntity()
+                "class" -> {
+                    val entity = data.toClassEntity()
+                    check(document.id == "class_${entity.id}") {
+                        "شناسه سند کلاس با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                    }
+                    classes += entity
+                }
+                "course" -> {
+                    val entity = data.toCourseEntity()
+                    check(document.id == "course_${entity.id}") {
+                        "شناسه سند درس با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                    }
+                    courses += entity
+                }
+                "lecture" -> {
+                    val entity = data.toLectureEntity()
+                    check(document.id == "lecture_${entity.id}") {
+                        "شناسه سند جلسه با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                    }
+                    lectures += entity
+                }
                 else -> throw IllegalStateException(
                     "نوع یکی از رکوردهای پشتیبان ابری معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
                 )
             }
         }
-        validateAndMergeLocalData(classes, courses, lectures)
-        teacherFolderDao?.let { dao ->
-            if (folders.isNotEmpty()) dao.insertMissingFromBackup(folders)
-        }
+        validateAndMergeLocalData(classes, courses, lectures, privateOwnerUid = uid, folders = folders)
     }
 
     private suspend fun restoreSnapshot(
         snapshot: DocumentSnapshot,
-        requireAllCollections: Boolean
+        requireAllCollections: Boolean,
+        privateOwnerUid: String?
     ) {
+        if (privateOwnerUid != null) {
+            check(snapshot.getString("ownerUid") == privateOwnerUid) {
+                "مالک پشتیبان ابری با حساب فعلی مطابقت ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+        }
         val rawClasses = snapshot.get("classes") as? List<*>
         val rawCourses = snapshot.get("courses") as? List<*>
         val rawLectures = snapshot.get("lectures") as? List<*>
@@ -214,32 +280,101 @@ class FirestoreSyncRepository(
             (it as? Map<*, *>)?.asStringMap()?.toLectureEntity()
                 ?: throw IllegalStateException("رکورد جلسه در پشتیبان ابری معتبر نیست.")
         }
-        validateAndMergeLocalData(classes, courses, lectures)
+        validateAndMergeLocalData(classes, courses, lectures, privateOwnerUid = privateOwnerUid)
     }
 
     private suspend fun validateAndMergeLocalData(
-        classes: List<ClassEntity>,
+        incomingClasses: List<ClassEntity>,
         courses: List<CourseEntity>,
-        lectures: List<LectureEntity>
+        lectures: List<LectureEntity>,
+        privateOwnerUid: String?,
+        folders: List<TeacherFolderEntity> = emptyList()
     ) {
-        if (classes.any { it.id <= 0L } || courses.any { it.id <= 0L } || lectures.any { it.id <= 0L }) {
-            throw IllegalStateException("شناسه یکی از رکوردهای پشتیبان ابری معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند.")
-        }
-        if (classes.map { it.id }.distinct().size != classes.size ||
-            courses.map { it.id }.distinct().size != courses.size ||
-            lectures.map { it.id }.distinct().size != lectures.size
-        ) {
-            throw IllegalStateException("پشتیبان ابری دارای شناسه تکراری است؛ اطلاعات محلی دست‌نخورده باقی ماند.")
-        }
-        val classIds = classes.map { it.id }.toSet()
-        if (courses.any { it.classId !in classIds } || lectures.any { it.classId !in classIds }) {
-            throw IllegalStateException("ارتباط کلاس و درس یا جلسه در پشتیبان ابری ناقص است؛ اطلاعات محلی دست‌نخورده باقی ماند.")
+        val classes = incomingClasses.map { item ->
+            if (privateOwnerUid == null) item
+            else {
+                check(item.ownerUid.isBlank() || item.ownerUid == privateOwnerUid) {
+                    "یکی از کلاس‌های پشتیبان متعلق به حساب دیگری است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                }
+                if (item.ownerUid.isBlank()) item.copy(ownerUid = privateOwnerUid) else item
+            }
         }
 
-        // Additive restore: preserve every existing local row and insert only missing IDs.
-        if (classes.isNotEmpty()) classDao.insertMissingFromBackup(classes)
-        if (courses.isNotEmpty()) courseDao.insertMissingFromBackup(courses)
-        if (lectures.isNotEmpty()) lectureDao.insertMissingFromBackup(lectures)
+        check(classes.all { it.id > 0L } && courses.all { it.id > 0L } && lectures.all { it.id > 0L }) {
+            "شناسه یکی از رکوردهای پشتیبان ابری معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+        check(classes.map { it.id }.distinct().size == classes.size &&
+            courses.map { it.id }.distinct().size == courses.size &&
+            lectures.map { it.id }.distinct().size == lectures.size
+        ) {
+            "پشتیبان ابری دارای شناسه تکراری است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+
+        val classById = classes.associateBy { it.id }
+        val courseById = courses.associateBy { it.id }
+        check(courses.all { it.classId in classById }) {
+            "یکی از درس‌ها به کلاس موجود در پشتیبان متصل نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+        check(lectures.all { lecture ->
+            val classId = lecture.classId
+            classId != null && classId in classById &&
+                (lecture.courseId == null ||
+                    courseById[lecture.courseId]?.classId == classId)
+        }) {
+            "ارتباط یکی از جلسات با کلاس یا درس معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+        }
+
+        if (folders.isNotEmpty()) {
+            check(privateOwnerUid != null) {
+                "پوشه‌های پشتیبان فقط در بازیابی خصوصی قابل واردکردن هستند."
+            }
+            check(folders.all { it.id > 0L && it.ownerUid == privateOwnerUid } &&
+                folders.map { it.id }.distinct().size == folders.size
+            ) {
+                "مالکیت یا شناسهٔ یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+            val folderIds = folders.map { it.id }.toSet()
+            check(folders.all { it.parentFolderId == null || it.parentFolderId in folderIds }) {
+                "ارتباط پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+            check(classes.all { it.folderId == null || it.folderId in folderIds }) {
+                "یکی از کلاس‌ها به پوشهٔ ناموجود متصل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+        }
+
+        // Detect cross-owner and relationship collisions before any local write.
+        classes.forEach { incoming ->
+            val existing = classDao.getById(incoming.id)
+            if (existing != null && privateOwnerUid != null) {
+                check(existing.ownerUid.isBlank() || existing.ownerUid == privateOwnerUid) {
+                    "شناسهٔ یکی از کلاس‌ها در گوشی متعلق به حساب دیگری است؛ بازیابی متوقف شد."
+                }
+            }
+        }
+        courses.forEach { incoming ->
+            val existing = courseDao.getById(incoming.id)
+            if (existing != null) {
+                check(existing.classId == incoming.classId) {
+                    "شناسهٔ یکی از درس‌ها در گوشی به کلاس دیگری تعلق دارد؛ بازیابی متوقف شد."
+                }
+            }
+        }
+        lectures.forEach { incoming ->
+            val existing = lectureDao.getLectureById(incoming.id)
+            if (existing != null) {
+                check(existing.classId == incoming.classId && existing.courseId == incoming.courseId) {
+                    "شناسهٔ یکی از جلسات در گوشی به کلاس یا درس دیگری تعلق دارد؛ بازیابی متوقف شد."
+                }
+            }
+        }
+
+        // All validation completes before one atomic, additive Room transaction.
+        database.withTransaction {
+            if (classes.isNotEmpty()) classDao.insertMissingFromBackup(classes)
+            if (courses.isNotEmpty()) courseDao.insertMissingFromBackup(courses)
+            if (lectures.isNotEmpty()) lectureDao.insertMissingFromBackup(lectures)
+            if (folders.isNotEmpty()) teacherFolderDao?.insertMissingFromBackup(folders)
+        }
     }
 
     private fun ClassEntity.toCloudMap(): Map<String, Any?> = mapOf(
@@ -293,7 +428,7 @@ class FirestoreSyncRepository(
         description = text("description"),
         term = text("term"),
         classDateMillis = number("classDateMillis", System.currentTimeMillis()),
-        isPublished = this["isPublished"] as? Boolean ?: true,
+        isPublished = this["isPublished"] as? Boolean ?: false,
         createdAtMillis = number("createdAtMillis", System.currentTimeMillis()),
         ownerUid = text("ownerUid"),
         folderId = nullableNumber("folderId")
@@ -326,7 +461,7 @@ class FirestoreSyncRepository(
         aiQuizJson = nullableText("aiQuizJson"),
         tags = text("tags"),
         isFavorite = this["isFavorite"] as? Boolean ?: false,
-        isPublished = this["isPublished"] as? Boolean ?: true,
+        isPublished = this["isPublished"] as? Boolean ?: false,
         lastEditedMillis = number("lastEditedMillis", System.currentTimeMillis()),
         sortOrder = number("sortOrder").toInt()
     )
