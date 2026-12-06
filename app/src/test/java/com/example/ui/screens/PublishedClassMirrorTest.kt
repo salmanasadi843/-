@@ -29,6 +29,28 @@ class PublishedClassMirrorTest {
     }
 
     @Test
+    fun `matches legacy mirror when published class date is missing`() {
+        val owned = ClassEntity(
+            id = 31L, name = "خارج فقه", teacherName = "استاد معتمدی",
+            term = "1405", classDateMillis = 1_700_000_000_000L,
+            ownerUid = "teacher-uid"
+        )
+        val legacyShared = owned.copy(id = -31L, classDateMillis = 0L)
+        assertTrue(isPublishedMirrorOfOwnedClass(legacyShared, owned))
+    }
+
+    @Test
+    fun `does not match classes when both known dates differ`() {
+        val owned = ClassEntity(
+            id = 32L, name = "خارج فقه", teacherName = "استاد معتمدی",
+            term = "1405", classDateMillis = 1_700_000_000_000L,
+            ownerUid = "teacher-uid"
+        )
+        val differentClass = owned.copy(id = -32L, classDateMillis = 1_710_000_000_000L)
+        assertFalse(isPublishedMirrorOfOwnedClass(differentClass, owned))
+    }
+
+    @Test
     fun `does not hide a same named class published by another teacher`() {
         val owned = ClassEntity(
             id = 30L, name = "خارج فقه", teacherName = "استاد معتمدی",
