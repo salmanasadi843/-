@@ -91,9 +91,6 @@ fun ClassSessionsScreen(
     fun isLocalSession(lecture: LectureEntity): Boolean =
         lecture.classId == classId ||
             (lecture.classId == null && lecture.courseId in localCourseIdsForClass)
-    val manageableSessions = remember(classSessions, classId, localCourseIdsForClass) {
-        classSessions.filter(::isLocalSession)
-    }
     // Keep legacy date-based order unless a manual order was saved locally.
     val sessions = if (classSessions.any { it.sortOrder != 0 }) {
         classSessions.sortedWith(
@@ -102,6 +99,9 @@ fun ClassSessionsScreen(
         )
     } else {
         classSessions.sortedByDescending { it.dateMillis }
+    }
+    val manageableSessions = remember(sessions, classId, localCourseIdsForClass) {
+        sessions.filter(::isLocalSession)
     }
 
     Scaffold(
