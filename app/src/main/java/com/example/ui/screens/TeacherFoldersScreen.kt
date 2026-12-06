@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClassEntity
+import com.example.data.local.LectureEntity
 import com.example.data.local.AppDatabase
 import kotlinx.coroutines.launch
 
@@ -32,6 +33,67 @@ internal fun teacherFolderKey(clazz: com.example.data.local.ClassEntity, current
         .replace(Regex("[\\u200c\\u200d]"), "")
         .replace(Regex("\\s+"), " ")
     return "name:" + normalized.ifBlank { "بدون-نام" }
+}
+
+/** A shared card is a mirror when its owner and class identity match.
+ * Session counts/content are intentionally excluded: new published sessions belong
+ * to this same class and are shown inside the owned class, not as a second card.
+ */
+internal fun isPublishedMirrorOfOwnedClass(
+    shared: ClassEntity, owned: ClassEntity
+): Boolean {
+    if (shared.id >= 0L || !shared.isPublished || owned.id <= 0L) return false
+    if (shared.ownerUid.isBlank() || owned.ownerUid.isBlank() || shared.ownerUid != owned.ownerUid) return false
+    fun norm(value: String) = value.trim().lowercase()
+        .replace('ي', 'ی').replace('ك', 'ک').replace('ى', 'ی')
+        .replace(Regex("[\\u200c\\u200d]"), "")
+        .replace(Regex("\\s+"), " ")
+    val sameTextIdentity =
+        listOf(shared.name, shared.teacherName, shared.term).map(::norm) ==
+            listOf(owned.name, owned.teacherName, owned.term).map(::norm)
+    // Older shared-materials records may not contain classDateMillis and are
+    // imported as 0. Treat that value as unknown, but never ignore a conflict
+    // when both records carry an actual class date.
+    val dateCompatible = shared.classDateMillis <= 0L || owned.classDateMillis <= 0L ||
+        shared.classDateMillis == owned.classDateMillis
+    return sameTextIdentity && dateCompatible
+}
+
+
+/** Combines an owned class's local sessions with its read-only published mirror.
+ * Matching copies are represented once, preferring the richer record; unmatched
+ * published sessions remain visible and retain their original read-only IDs.
+ */
+internal fun mergePublishedMirrorSessions(
+    localSessions: List<LectureEntity>,
+    sharedSessions: List<LectureEntity>
+): List<LectureEntity> {
+    fun normalize(value: String) = value.trim().lowercase()
+        .replace('ي', 'ی').replace('ك', 'ک').replace('ى', 'ی')
+        .replace(Regex("[\\u200c\\u200d]"), "")
+        .replace(Regex("\\s+"), " ")
+    fun identity(lecture: LectureEntity) = listOf(
+        normalize(lecture.title), normalize(lecture.courseName), lecture.dateMillis.toString()
+    ).joinToString("|")
+    fun contentScore(lecture: LectureEntity) =
+        lecture.originalTranscript.length + lecture.transcript.length +
+            (lecture.aiSummary?.length ?: 0) + (lecture.aiKeyPoints?.length ?: 0) +
+            lecture.tags.length + (lecture.audioUrl?.length ?: 0) +
+            (lecture.audioFilePath?.length ?: 0)
+
+    // Pair copies one-to-one. Multiple independent sessions with the same title,
+    // course, and date must remain separate rather than being collapsed together.
+    val remainingShared = sharedSessions.toMutableList()
+    val mergedLocal = localSessions.map { local ->
+        val matchIndex = remainingShared.indexOfFirst { identity(it) == identity(local) }
+        if (matchIndex < 0) {
+            local
+        } else {
+            val shared = remainingShared.removeAt(matchIndex)
+            if (contentScore(shared) > contentScore(local)) shared else local
+        }
+    }
+    return mergedLocal + remainingShared
 }
 
 private const val UNFILED_TEACHERS_KEY = "__unfiled_teachers__"
@@ -58,6 +120,8 @@ fun TeacherFoldersScreen(
     val uid = AuthPreferences.currentUid(context).orEmpty().ifBlank { "local" }
     val prefs = remember(uid) { teacherFolderPrefs(context, uid) }
     val allClasses by viewModel.repository.allClasses.collectAsState(initial = emptyList())
+    val allCourses by viewModel.repository.allCoursesDetailed.collectAsState(initial = emptyList())
+    val allLectures by viewModel.repository.allLectures.collectAsState(initial = emptyList())
     val syncStatus by viewModel.studentMaterialsSyncStatus.collectAsState()
     val canManage = userRole == UserRole.TEACHER || AuthPreferences.isPrimaryTeacher(context)
     val studentReady = canManage || (
@@ -76,18 +140,15 @@ fun TeacherFoldersScreen(
     var folderToDelete by remember { mutableStateOf<TeacherFolderRow?>(null) }
     val scope = rememberCoroutineScope()
 
-    val visibleClasses = remember(allClasses, canManage, studentReady, uid) {
+    val visibleClasses = remember(allClasses, allCourses, allLectures, canManage, studentReady, uid) {
         if (!canManage) {
             if (studentReady) allClasses.filter { it.id < 0L && it.isPublished }
             else emptyList()
         } else {
             val owned = allClasses.filter { it.id > 0L && (it.ownerUid == uid || it.ownerUid.isBlank()) }
             val foreignPositive = allClasses.filter { it.id > 0L && it.ownerUid.isNotBlank() && it.ownerUid != uid }
-            val shared = allClasses.filter { it.id < 0L && it.isPublished }.distinctBy {
-                listOf(it.name, it.teacherName, it.term).joinToString("|") { value ->
-                    value.trim().lowercase().replace('ي', 'ی').replace('ك', 'ک')
-                        .replace(Regex("[\\u200c\\u200d]"), "").replace(Regex("\\s+"), " ")
-                }
+            val shared = allClasses.filter { candidate -> candidate.id < 0L && candidate.isPublished &&
+                owned.none { local -> isPublishedMirrorOfOwnedClass(candidate, local) }
             }
             owned + foreignPositive + shared
         }

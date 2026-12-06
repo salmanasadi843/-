@@ -35,11 +35,19 @@ fun ClassSessionsScreen(
     val context = LocalContext.current
     val allLectures by viewModel.repository.allLectures.collectAsState(initial = emptyList())
     val allCourses by viewModel.repository.allCoursesDetailed.collectAsState(initial = emptyList())
+    val allClasses by viewModel.repository.allClasses.collectAsState(initial = emptyList())
     var className by remember { mutableStateOf("کلاس") }
     var teacherName by remember { mutableStateOf("") }
     var classOwnerUid by remember { mutableStateOf("") }
     val currentOwnerUid = AuthPreferences.currentUid(context).orEmpty()
     var showDeleteDialog by remember { mutableStateOf<LectureEntity?>(null) }
+    var moveSessionDialog by remember { mutableStateOf<LectureEntity?>(null) }
+    val destinationClasses = remember(allClasses, classId, currentOwnerUid) {
+        allClasses.filter {
+            it.id > 0L && it.id != classId && it.ownerUid == currentOwnerUid &&
+                currentOwnerUid.isNotBlank()
+        }.sortedBy { it.name }
+    }
     val canManageSessions = (userRole == UserRole.TEACHER || AuthPreferences.isPrimaryTeacher(context)) &&
         classId > 0L && classOwnerUid == currentOwnerUid && currentOwnerUid.isNotBlank()
 
@@ -51,12 +59,39 @@ fun ClassSessionsScreen(
         }
     }
 
-    val courseIdsForClass = remember(allCourses, classId) {
+    val currentClass = remember(allClasses, classId) {
+        allClasses.firstOrNull { it.id == classId }
+    }
+    val mirrorClasses = remember(allClasses, currentClass) {
+        val owned = currentClass
+        if (owned == null || owned.id <= 0L || owned.ownerUid.isBlank()) emptyList()
+        else allClasses.filter { isPublishedMirrorOfOwnedClass(it, owned) }
+    }
+    val mirrorClassIds = remember(mirrorClasses) { mirrorClasses.map { it.id }.toSet() }
+    val localCourseIdsForClass = remember(allCourses, classId) {
         allCourses.filter { it.classId == classId }.map { it.id }.toSet()
     }
-    val classSessions = allLectures
-        .filter { it.classId == classId || (it.classId == null && it.courseId in courseIdsForClass) }
-    // Legacy sessions keep their previous date-based order until a manual order is saved.
+    val sharedCourseIdsForClass = remember(allCourses, mirrorClassIds) {
+        allCourses.filter { it.classId in mirrorClassIds }.map { it.id }.toSet()
+    }
+    val localSessions = remember(allLectures, classId, localCourseIdsForClass) {
+        allLectures.filter {
+            it.classId == classId || (it.classId == null && it.courseId in localCourseIdsForClass)
+        }
+    }
+    val sharedSessions = remember(allLectures, mirrorClassIds, sharedCourseIdsForClass) {
+        allLectures.filter {
+            it.classId in mirrorClassIds ||
+                (it.classId == null && it.courseId in sharedCourseIdsForClass)
+        }
+    }
+    val classSessions = remember(localSessions, sharedSessions) {
+        mergePublishedMirrorSessions(localSessions, sharedSessions)
+    }
+    fun isLocalSession(lecture: LectureEntity): Boolean =
+        lecture.classId == classId ||
+            (lecture.classId == null && lecture.courseId in localCourseIdsForClass)
+    // Keep legacy date-based order unless a manual order was saved locally.
     val sessions = if (classSessions.any { it.sortOrder != 0 }) {
         classSessions.sortedWith(
             compareBy<LectureEntity> { if (it.sortOrder == 0) Int.MAX_VALUE else it.sortOrder }
@@ -64,6 +99,9 @@ fun ClassSessionsScreen(
         )
     } else {
         classSessions.sortedByDescending { it.dateMillis }
+    }
+    val manageableSessions = remember(sessions, classId, localCourseIdsForClass) {
+        sessions.filter(::isLocalSession)
     }
 
     Scaffold(
@@ -153,12 +191,13 @@ fun ClassSessionsScreen(
                                 }
                             }
                         }
-                        if (canManageSessions) {
+                        val canManageLecture = canManageSessions && isLocalSession(lecture)
+                        if (canManageLecture) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconButton(
-                                    enabled = sessions.indexOfFirst { it.id == lecture.id } > 0,
+                                    enabled = manageableSessions.indexOfFirst { it.id == lecture.id } > 0,
                                     onClick = {
-                                        val reordered = sessions.toMutableList()
+                                        val reordered = manageableSessions.toMutableList()
                                         val index = reordered.indexOfFirst { it.id == lecture.id }
                                         if (index > 0) {
                                             val previous = reordered[index - 1]
@@ -169,9 +208,9 @@ fun ClassSessionsScreen(
                                     }
                                 ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "افزایش اولویت جلسه") }
                                 IconButton(
-                                    enabled = sessions.indexOfFirst { it.id == lecture.id } < sessions.lastIndex,
+                                    enabled = manageableSessions.indexOfFirst { it.id == lecture.id } < manageableSessions.lastIndex,
                                     onClick = {
-                                        val reordered = sessions.toMutableList()
+                                        val reordered = manageableSessions.toMutableList()
                                         val index = reordered.indexOfFirst { it.id == lecture.id }
                                         if (index in 0 until reordered.lastIndex) {
                                             val next = reordered[index + 1]
@@ -181,15 +220,65 @@ fun ClassSessionsScreen(
                                         }
                                     }
                                 ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "کاهش اولویت جلسه") }
+                                TextButton(
+                                    onClick = { moveSessionDialog = lecture },
+                                    enabled = destinationClasses.isNotEmpty()
+                                ) { Text("انتقال") }
                                 IconButton(onClick = { showDeleteDialog = lecture }) {
                                     Icon(Icons.Default.Delete, contentDescription = "حذف جلسه")
                                 }
                             }
+                        } else if (canManageSessions) {
+                            Text(
+                                "جلسه منتشرشده • فقط مشاهده",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                         }
                     }
                 }
             }
         }
+    }
+
+    moveSessionDialog?.let { lecture ->
+        AlertDialog(
+            onDismissRequest = { moveSessionDialog = null },
+            title = { Text("انتقال جلسه به کلاس دیگر") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("جلسه «${lecture.title}» به کدام کلاس منتقل شود؟")
+                    if (destinationClasses.isEmpty()) {
+                        Text(
+                            "کلاس مقصد دیگری برای این استاد وجود ندارد.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        destinationClasses.forEach { target ->
+                            TextButton(
+                                onClick = {
+                                    viewModel.moveLectureToClass(lecture.id, target.id) {
+                                        moveSessionDialog = null
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(target.name, modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                    Text(
+                        "متن اصلی، متن ویرایش‌شده، خلاصه، نکات، آزمونک و پیوند صوتی جلسه حفظ می‌شود.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { moveSessionDialog = null }) { Text("انصراف") }
+            }
+        )
     }
 
     showDeleteDialog?.let { lecture ->
