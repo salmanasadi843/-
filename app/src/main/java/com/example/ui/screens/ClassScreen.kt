@@ -65,7 +65,7 @@ fun ClassScreen(
             it.id > 0L && it.ownerUid.isNotBlank() && it.ownerUid != ownerUid
         }
         val sharedClasses = allClasses.filter { candidate -> candidate.id < 0L && candidate.isPublished &&
-            ownedClasses.none { local -> isPublishedMirrorOfOwnedClass(candidate, local, allCourses, allLectures) }
+            ownedClasses.none { local -> isPublishedMirrorOfOwnedClass(candidate, local) }
         }
         ownedClasses + foreignPositiveClasses + sharedClasses
     }

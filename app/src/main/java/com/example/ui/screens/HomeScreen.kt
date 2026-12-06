@@ -85,7 +85,7 @@ fun HomeScreen(
             val foreignPositive = allClasses.filter { it.id > 0L && it.ownerUid.isNotBlank() && it.ownerUid != currentUid }
             val visibleShared = allClasses.filter { candidate ->
                 candidate.id < 0L && candidate.isPublished &&
-                    ownedClasses.none { local -> isPublishedMirrorOfOwnedClass(candidate, local, allCourses, allLectures) }
+                    ownedClasses.none { local -> isPublishedMirrorOfOwnedClass(candidate, local) }
             }
             ownedClasses + foreignPositive + visibleShared
         }
