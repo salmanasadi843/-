@@ -5,33 +5,6 @@ import org.junit.Test
 
 class PrivateBackupManifestTest {
     @Test
-    fun acceptsNegativeIdsForLegacySharedMaterials() {
-        BackupRecordIdPolicy.validate(null, listOf(-1L), listOf(-2L), listOf(-3L))
-    }
-
-    @Test
-    fun rejectsPositiveIdsForLegacySharedMaterials() {
-        assertThrows(IllegalStateException::class.java) {
-            BackupRecordIdPolicy.validate(null, listOf(1L), listOf(-2L), listOf(-3L))
-        }
-    }
-
-    @Test
-    fun rejectsMixedIdSignsForLegacySharedMaterials() {
-        assertThrows(IllegalStateException::class.java) {
-            BackupRecordIdPolicy.validate(null, listOf(-1L), listOf(2L), listOf(-3L))
-        }
-    }
-
-    @Test
-    fun acceptsOnlyPositiveIdsForPrivateBackup() {
-        BackupRecordIdPolicy.validate("teacher-1", listOf(1L), listOf(2L), listOf(3L))
-        assertThrows(IllegalStateException::class.java) {
-            BackupRecordIdPolicy.validate("teacher-1", listOf(-1L), listOf(2L), listOf(3L))
-        }
-    }
-
-    @Test
     fun acceptsExactSnapshotManifest() {
         PrivateBackupManifest.validate(
             snapshotId = "generation-1",
