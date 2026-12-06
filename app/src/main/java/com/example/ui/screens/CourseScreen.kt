@@ -85,28 +85,8 @@ fun ClassSessionsScreen(
                 (it.classId == null && it.courseId in sharedCourseIdsForClass)
         }
     }
-    fun sessionIdentity(lecture: LectureEntity): String {
-        fun norm(value: String) = value.trim().lowercase()
-            .replace('ي', 'ی').replace('ك', 'ک').replace('ى', 'ی')
-            .replace(Regex("[\\u200c\\u200d]"), "")
-            .replace(Regex("\\s+"), " ")
-        return listOf(norm(lecture.title), norm(lecture.courseName), lecture.dateMillis.toString())
-            .joinToString("|")
-    }
-    fun contentScore(lecture: LectureEntity): Int =
-        lecture.originalTranscript.length + lecture.transcript.length +
-            (lecture.aiSummary?.length ?: 0) + (lecture.aiKeyPoints?.length ?: 0) +
-            lecture.tags.length + (lecture.audioUrl?.length ?: 0) +
-            (lecture.audioFilePath?.length ?: 0)
     val classSessions = remember(localSessions, sharedSessions) {
-        val remainingShared = sharedSessions.groupBy(::sessionIdentity)
-            .mapValues { (_, copies) -> copies.maxByOrNull(::contentScore)!! }
-            .toMutableMap()
-        val mergedLocal = localSessions.map { local ->
-            val shared = remainingShared.remove(sessionIdentity(local))
-            if (shared != null && contentScore(shared) > contentScore(local)) shared else local
-        }
-        mergedLocal + remainingShared.values
+        mergePublishedMirrorSessions(localSessions, sharedSessions)
     }
     fun isLocalSession(lecture: LectureEntity): Boolean =
         lecture.classId == classId ||
