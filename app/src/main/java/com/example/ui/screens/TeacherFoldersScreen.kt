@@ -20,7 +20,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.local.ClassEntity
-import com.example.data.local.CourseEntity
 import com.example.data.local.LectureEntity
 import com.example.data.local.AppDatabase
 import kotlinx.coroutines.launch
