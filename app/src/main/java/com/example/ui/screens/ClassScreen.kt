@@ -165,9 +165,11 @@ fun ClassScreen(
                     }
                 },
                 actions = {
-                    if (canManageClasses && teacherKey == null) {
+                    if (canManageClasses) {
                         TextButton(onClick = {
-                            val report = ClassDuplicateReport.create(allClasses, allCourses, allLectures, ownerUid)
+                            // Include the currently selected teacher's own classes in the
+                            // read-only report, with their IDs and linked session counts.
+                            val report = ClassDuplicateReport.create(classes, allCourses, allLectures, ownerUid)
                             ClassDuplicateReport.share(context, report)
                         }) {
                             Text("گزارش کلاس‌ها")

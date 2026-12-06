@@ -25,20 +25,36 @@ internal object ClassDuplicateReport {
         val candidates = ClassDuplicateDiagnostics.findExactContentCandidates(
             included, courses, lectures
         )
+        val courseIdsByClass = included.associate { clazz ->
+            clazz.id to courses.filter { it.classId == clazz.id }.map { it.id }.toSet()
+        }
+        fun linkedLectures(clazz: ClassEntity): List<LectureEntity> {
+            val courseIds = courseIdsByClass[clazz.id].orEmpty()
+            return lectures.filter { lecture ->
+                lecture.classId == clazz.id ||
+                    (lecture.classId == null && lecture.courseId != null && lecture.courseId in courseIds)
+            }.distinctBy { it.id }
+        }
         return buildString {
             appendLine("گزارش تشخیصی کلاس‌های محلی درس‌یار")
             appendLine("این گزارش فقط‌خواندنی است؛ هیچ داده‌ای حذف یا ویرایش نشده است.")
             appendLine("تعداد کلاس‌های محلی: ${included.size}")
             appendLine("تعداد دوره‌ها: ${courses.count { course -> included.any { it.id == course.classId } }}")
-            appendLine("تعداد جلسات: ${lectures.count { lecture -> lecture.classId != null && included.any { it.id == lecture.classId } }}")
+            appendLine("تعداد جلسات مرتبط با کلاس‌ها: ${included.sumOf { linkedLectures(it).size }}")
+            appendLine("نکته: جلسات هم با classId و هم با courseId شمارش می‌شوند؛ هر جلسه فقط یک بار.")
             appendLine()
             appendLine("فهرست کلاس‌ها:")
             included.forEach { clazz ->
-                val courseCount = courses.count { it.classId == clazz.id }
-                val lectureCount = lectures.count { it.classId == clazz.id }
+                val classCourses = courses.filter { it.classId == clazz.id }
+                val classLectures = linkedLectures(clazz)
                 appendLine(
-                    "شناسه: ${clazz.id} | عنوان: ${clazz.name} | استاد: ${clazz.teacherName} | نیمسال: ${clazz.term} | دوره: $courseCount | جلسه: $lectureCount | مالکیت: ${if (clazz.ownerUid.isBlank()) "قدیمی/نامشخص" else "ثبت‌شده"}"
+                    "شناسه: ${clazz.id} | عنوان: ${clazz.name} | استاد: ${clazz.teacherName} | نیمسال: ${clazz.term} | دوره: ${classCourses.size} | جلسه مرتبط: ${classLectures.size} | پوشه: ${clazz.folderId ?: "ریشه"} | انتشار: ${if (clazz.isPublished) "فعال" else "غیرفعال"} | مالکیت: ${if (clazz.ownerUid.isBlank()) "قدیمی/نامشخص" else "ثبت‌شده"}"
                 )
+                appendLine("  شناسه دوره‌ها: ${classCourses.joinToString(",") { it.id.toString() }.ifBlank { "ندارد" }}")
+                appendLine("  شناسه جلسات: ${classLectures.joinToString(",") { it.id.toString() }.ifBlank { "ندارد" }}")
+                appendLine("  اتصال جلسات: ${classLectures.joinToString(" ؛ ") { lecture ->
+                    "${lecture.id}->class:${lecture.classId ?: "-"},course:${lecture.courseId ?: "-"}"
+                }.ifBlank { "ندارد" }}")
             }
             appendLine()
             appendLine("گروه‌های دارای تطابق کامل محتوا:")
@@ -49,7 +65,7 @@ internal object ClassDuplicateReport {
                 appendLine("توجه: این موارد فقط نامزد بررسی‌اند و به معنی مجوز حذف یا ادغام نیستند.")
             }
             appendLine()
-            appendLine("برای تشخیص نهایی، شناسه‌ها و محتوای کلاس‌ها باید روی دستگاه بررسی شوند.")
+            appendLine("این گزارش شناسه‌های محلی و ارتباط جلسات را نشان می‌دهد؛ متن جلسات، فایل‌های صوتی و شناسه حساب‌ها در آن درج نمی‌شوند.")
         }
     }
 
