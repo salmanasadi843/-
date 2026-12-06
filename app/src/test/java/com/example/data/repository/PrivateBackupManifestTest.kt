@@ -5,6 +5,37 @@ import org.junit.Test
 
 class PrivateBackupManifestTest {
     @Test
+    fun acceptsCompleteLegacyBackupShape() {
+        LegacyBackupShape.validate(
+            mapOf("classes" to emptyList<Any>(), "courses" to emptyList<Any>(), "lectures" to emptyList<Any>())
+        )
+    }
+
+    @Test
+    fun rejectsMissingLegacyBackupData() {
+        assertThrows(IllegalStateException::class.java) {
+            LegacyBackupShape.validate(null)
+        }
+    }
+
+    @Test
+    fun rejectsLegacyBackupMissingCollection() {
+        assertThrows(IllegalStateException::class.java) {
+            LegacyBackupShape.validate(mapOf("classes" to emptyList<Any>(), "lectures" to emptyList<Any>()))
+        }
+    }
+
+    @Test
+    fun rejectsLegacyBackupCollectionWithWrongType() {
+        assertThrows(IllegalStateException::class.java) {
+            LegacyBackupShape.validate(
+                mapOf("classes" to emptyList<Any>(), "courses" to "invalid", "lectures" to emptyList<Any>())
+            )
+        }
+    }
+
+
+    @Test
     fun acceptsExactSnapshotManifest() {
         PrivateBackupManifest.validate(
             snapshotId = "generation-1",
