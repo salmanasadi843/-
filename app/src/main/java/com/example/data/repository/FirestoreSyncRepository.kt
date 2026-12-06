@@ -143,6 +143,13 @@ class FirestoreSyncRepository(
 
         // Keep folder metadata in the existing owner document, avoiding new Firebase rule paths.
         val folderRows = teacherFolderDao?.observeFoldersForBackup()?.filter { it.ownerUid == uid }.orEmpty()
+        val folderIds = folderRows.map { it.id }.toSet()
+        check(folderRows.all { it.id > 0L } && folderIds.size == folderRows.size &&
+            folderRows.all { it.parentFolderId == null || it.parentFolderId in folderIds } &&
+            classes.all { it.folderId == null || it.folderId in folderIds }
+        ) {
+            "ساختار پوشه‌ها یا ارتباط کلاس‌ها با پوشه‌ها معتبر نیست؛ پشتیبان ابری تغییر نکرد."
+        }
         val rootData = mapOf<String, Any?>(
             "schemaVersion" to SCHEMA_VERSION,
             "ownerUid" to uid,
