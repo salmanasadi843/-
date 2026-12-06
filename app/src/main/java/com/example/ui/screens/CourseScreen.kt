@@ -59,12 +59,62 @@ fun ClassSessionsScreen(
         }
     }
 
-    val courseIdsForClass = remember(allCourses, classId) {
+    val currentClass = remember(allClasses, classId) {
+        allClasses.firstOrNull { it.id == classId }
+    }
+    val mirrorClasses = remember(allClasses, currentClass) {
+        val owned = currentClass
+        if (owned == null || owned.id <= 0L || owned.ownerUid.isBlank()) emptyList()
+        else allClasses.filter { isPublishedMirrorOfOwnedClass(it, owned) }
+    }
+    val mirrorClassIds = remember(mirrorClasses) { mirrorClasses.map { it.id }.toSet() }
+    val localCourseIdsForClass = remember(allCourses, classId) {
         allCourses.filter { it.classId == classId }.map { it.id }.toSet()
     }
-    val classSessions = allLectures
-        .filter { it.classId == classId || (it.classId == null && it.courseId in courseIdsForClass) }
-    // Legacy sessions keep their previous date-based order until a manual order is saved.
+    val sharedCourseIdsForClass = remember(allCourses, mirrorClassIds) {
+        allCourses.filter { it.classId in mirrorClassIds }.map { it.id }.toSet()
+    }
+    val localSessions = remember(allLectures, classId, localCourseIdsForClass) {
+        allLectures.filter {
+            it.classId == classId || (it.classId == null && it.courseId in localCourseIdsForClass)
+        }
+    }
+    val sharedSessions = remember(allLectures, mirrorClassIds, sharedCourseIdsForClass) {
+        allLectures.filter {
+            it.classId in mirrorClassIds ||
+                (it.classId == null && it.courseId in sharedCourseIdsForClass)
+        }
+    }
+    fun sessionIdentity(lecture: LectureEntity): String {
+        fun norm(value: String) = value.trim().lowercase()
+            .replace('ي', 'ی').replace('ك', 'ک').replace('ى', 'ی')
+            .replace(Regex("[\\u200c\\u200d]"), "")
+            .replace(Regex("\\s+"), " ")
+        return listOf(norm(lecture.title), norm(lecture.courseName), lecture.dateMillis.toString())
+            .joinToString("|")
+    }
+    fun contentScore(lecture: LectureEntity): Int =
+        lecture.originalTranscript.length + lecture.transcript.length +
+            (lecture.aiSummary?.length ?: 0) + (lecture.aiKeyPoints?.length ?: 0) +
+            lecture.tags.length + (lecture.audioUrl?.length ?: 0) +
+            (lecture.audioFilePath?.length ?: 0)
+    val classSessions = remember(localSessions, sharedSessions) {
+        val remainingShared = sharedSessions.groupBy(::sessionIdentity)
+            .mapValues { (_, copies) -> copies.maxByOrNull(::contentScore)!! }
+            .toMutableMap()
+        val mergedLocal = localSessions.map { local ->
+            val shared = remainingShared.remove(sessionIdentity(local))
+            if (shared != null && contentScore(shared) > contentScore(local)) shared else local
+        }
+        mergedLocal + remainingShared.values
+    }
+    fun isLocalSession(lecture: LectureEntity): Boolean =
+        lecture.classId == classId ||
+            (lecture.classId == null && lecture.courseId in localCourseIdsForClass)
+    val manageableSessions = remember(classSessions, classId, localCourseIdsForClass) {
+        classSessions.filter(::isLocalSession)
+    }
+    // Keep legacy date-based order unless a manual order was saved locally.
     val sessions = if (classSessions.any { it.sortOrder != 0 }) {
         classSessions.sortedWith(
             compareBy<LectureEntity> { if (it.sortOrder == 0) Int.MAX_VALUE else it.sortOrder }
@@ -161,12 +211,13 @@ fun ClassSessionsScreen(
                                 }
                             }
                         }
-                        if (canManageSessions) {
+                        val canManageLecture = canManageSessions && isLocalSession(lecture)
+                        if (canManageLecture) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 IconButton(
-                                    enabled = sessions.indexOfFirst { it.id == lecture.id } > 0,
+                                    enabled = manageableSessions.indexOfFirst { it.id == lecture.id } > 0,
                                     onClick = {
-                                        val reordered = sessions.toMutableList()
+                                        val reordered = manageableSessions.toMutableList()
                                         val index = reordered.indexOfFirst { it.id == lecture.id }
                                         if (index > 0) {
                                             val previous = reordered[index - 1]
@@ -177,9 +228,9 @@ fun ClassSessionsScreen(
                                     }
                                 ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "افزایش اولویت جلسه") }
                                 IconButton(
-                                    enabled = sessions.indexOfFirst { it.id == lecture.id } < sessions.lastIndex,
+                                    enabled = manageableSessions.indexOfFirst { it.id == lecture.id } < manageableSessions.lastIndex,
                                     onClick = {
-                                        val reordered = sessions.toMutableList()
+                                        val reordered = manageableSessions.toMutableList()
                                         val index = reordered.indexOfFirst { it.id == lecture.id }
                                         if (index in 0 until reordered.lastIndex) {
                                             val next = reordered[index + 1]
@@ -197,6 +248,13 @@ fun ClassSessionsScreen(
                                     Icon(Icons.Default.Delete, contentDescription = "حذف جلسه")
                                 }
                             }
+                        }
+                        } else if (canManageSessions) {
+                            Text(
+                                "جلسه منتشرشده • فقط مشاهده",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
                         }
                     }
                 }
