@@ -78,18 +78,22 @@ class FirestoreSyncRepository(
     suspend fun restoreLegacySharedMaterials(uid: String): Boolean {
         val snapshot = firestore.collection(SHARED_MATERIALS).document(uid).get().awaitResult()
         if (!snapshot.exists()) return false
-        val data = snapshot.data ?: return false
-        if (data["classes"] !is List<*> ||
-            data["courses"] !is List<*> ||
-            data["lectures"] !is List<*>
-        ) return false
-
-        return try {
-            restoreSnapshot(snapshot, requireAllCollections = true, privateOwnerUid = null)
-            true
-        } catch (_: IllegalStateException) {
-            false
+        val data = snapshot.data
+            ?: throw IllegalStateException(
+                "پشتیبان قدیمی موجود است اما محتوای آن خالی است؛ برای جلوگیری از جایگزینی اطلاعات ابری، پشتیبان‌گیری متوقف شد."
+            )
+        check(
+            data["classes"] is List<*> &&
+                data["courses"] is List<*> &&
+                data["lectures"] is List<*>
+        ) {
+            "ساختار پشتیبان قدیمی ناقص است؛ اطلاعات محلی حفظ شد و پشتیبان ابری جایگزین نشد."
         }
+
+        // If a legacy document exists but cannot be restored, propagate the error.
+        // The caller must not create a new private snapshot over an unreadable backup.
+        restoreSnapshot(snapshot, requireAllCollections = true, privateOwnerUid = null)
+        return true
     }
 
     suspend fun uploadSnapshot(uid: String) {
