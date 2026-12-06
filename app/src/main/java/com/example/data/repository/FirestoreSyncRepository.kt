@@ -352,6 +352,8 @@ class FirestoreSyncRepository(
         privateOwnerUid: String?,
         folders: List<TeacherFolderEntity> = emptyList()
     ) {
+        // Validate and insert under one SQLite transaction to prevent a local-write race.
+        database.withTransaction {
         val classes = incomingClasses.map { item ->
             if (privateOwnerUid == null) item
             else {
@@ -472,12 +474,11 @@ class FirestoreSyncRepository(
             }
         }
 
-        // All validation completes before one atomic, additive Room transaction.
-        database.withTransaction {
-            if (classes.isNotEmpty()) classDao.insertMissingFromBackup(classes)
-            if (courses.isNotEmpty()) courseDao.insertMissingFromBackup(courses)
-            if (lectures.isNotEmpty()) lectureDao.insertMissingFromBackup(lectures)
-            if (folders.isNotEmpty()) teacherFolderDao?.insertMissingFromBackup(folders)
+        // All validation and additive inserts share the same transaction.
+        if (classes.isNotEmpty()) classDao.insertMissingFromBackup(classes)
+        if (courses.isNotEmpty()) courseDao.insertMissingFromBackup(courses)
+        if (lectures.isNotEmpty()) lectureDao.insertMissingFromBackup(lectures)
+        if (folders.isNotEmpty()) teacherFolderDao?.insertMissingFromBackup(folders)
         }
     }
 
