@@ -57,6 +57,31 @@ object DatabaseBackup {
             "فایل پشتیبان دارای شناسه نامعتبر است؛ هیچ اطلاعاتی تغییر نکرد."
         }
         val db = AppDatabase.getDatabase(context)
+        require(folders.groupBy { Triple(it.ownerUid, it.parentFolderId, it.name) }
+            .values.all { it.size == 1 }) {
+            "فایل پشتیبان شامل پوشه‌های هم‌نام در یک مسیر است؛ بازیابی متوقف شد."
+        }
+        val existingFolders = kotlinx.coroutines.runBlocking {
+            db.teacherFolderDao().observeFoldersForBackup()
+        }
+        folders.forEach { incoming ->
+            val samePath = existingFolders.filter {
+                it.ownerUid == incoming.ownerUid &&
+                    it.parentFolderId == incoming.parentFolderId &&
+                    it.name == incoming.name
+            }
+            require(samePath.all { it.id == incoming.id }) {
+                "در گوشی پوشه‌ای با همین نام و مسیر اما شناسه‌ای متفاوت وجود دارد؛ بازیابی متوقف شد."
+            }
+            val sameId = existingFolders.firstOrNull { it.id == incoming.id }
+            require(sameId == null || (
+                sameId.ownerUid == incoming.ownerUid &&
+                    sameId.name == incoming.name &&
+                    sameId.parentFolderId == incoming.parentFolderId
+            )) {
+                "شناسهٔ یکی از پوشه‌های پشتیبان در گوشی به مسیر دیگری تعلق دارد؛ بازیابی متوقف شد."
+            }
+        }
         val inserted = kotlinx.coroutines.runBlocking {
             db.withTransaction {
                 // Additive restore: existing local rows are never cleared or replaced.
