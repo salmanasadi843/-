@@ -63,9 +63,7 @@ object DatabaseBackup {
                 .values.all { it.size == 1 }) {
                 "فایل پشتیبان شامل پوشه‌های هم‌نام در یک مسیر است؛ بازیابی متوقف شد."
             }
-            val existingFolders = kotlinx.coroutines.runBlocking {
-                db.teacherFolderDao().observeFoldersForBackup()
-            }
+            val existingFolders = db.teacherFolderDao().observeFoldersForBackup()
             folders.forEach { incoming ->
                 val samePath = existingFolders.filter {
                     it.ownerUid == incoming.ownerUid &&
