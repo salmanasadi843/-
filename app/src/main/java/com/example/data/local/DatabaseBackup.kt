@@ -49,13 +49,7 @@ object DatabaseBackup {
         val classes = root.optJSONArray("classes").toEntitiesTyped { it.toClassEntity() }
         val courses = root.optJSONArray("courses").toEntitiesTyped { it.toCourse() }
         val folders = root.optJSONArray("folders").toEntitiesTyped { it.toFolder() }
-        require(classes.map { it.id }.distinct().size == classes.size) { "شناسه کلاس تکراری است؛ بازیابی متوقف شد." }
-        require(courses.map { it.id }.distinct().size == courses.size) { "شناسه درس تکراری است؛ بازیابی متوقف شد." }
-        require(lectures.map { it.id }.distinct().size == lectures.size) { "شناسه جلسه تکراری است؛ بازیابی متوقف شد." }
-        require(folders.map { it.id }.distinct().size == folders.size) { "شناسه پوشه تکراری است؛ بازیابی متوقف شد." }
-        require(classes.none { it.id == 0L } && courses.none { it.id == 0L } && lectures.none { it.id == 0L } && folders.none { it.id == 0L }) {
-            "فایل پشتیبان دارای شناسه نامعتبر است؛ هیچ اطلاعاتی تغییر نکرد."
-        }
+        PortableBackupValidator.validate(classes, courses, lectures, folders)
         val db = AppDatabase.getDatabase(context)
         val inserted = kotlinx.coroutines.runBlocking {
             db.withTransaction {
@@ -80,6 +74,28 @@ object DatabaseBackup {
                         sameId.parentFolderId == incoming.parentFolderId
                 )) {
                     "شناسهٔ یکی از پوشه‌های پشتیبان در گوشی به مسیر دیگری تعلق دارد؛ بازیابی متوقف شد."
+                }
+            }
+            classes.forEach { incoming ->
+                val existing = db.classDao().getById(incoming.id)
+                require(existing == null || (
+                    existing.ownerUid == incoming.ownerUid && existing.folderId == incoming.folderId
+                )) {
+                    "شناسهٔ یکی از کلاس‌های پشتیبان در گوشی متعلق به مالک یا پوشهٔ دیگری است؛ بازیابی متوقف شد."
+                }
+            }
+            courses.forEach { incoming ->
+                val existing = db.courseDao().getById(incoming.id)
+                require(existing == null || existing.classId == incoming.classId) {
+                    "شناسهٔ یکی از درس‌های پشتیبان در گوشی به کلاس دیگری تعلق دارد؛ بازیابی متوقف شد."
+                }
+            }
+            lectures.forEach { incoming ->
+                val existing = db.lectureDao().getLectureById(incoming.id)
+                require(existing == null || (
+                    existing.classId == incoming.classId && existing.courseId == incoming.courseId
+                )) {
+                    "شناسهٔ یکی از جلسات پشتیبان در گوشی به کلاس یا درس دیگری تعلق دارد؛ بازیابی متوقف شد."
                 }
             }
                 // Additive restore: existing local rows are never cleared or replaced.
