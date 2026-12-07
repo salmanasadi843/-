@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -28,8 +29,25 @@ interface TeacherFolderDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(folder: TeacherFolderEntity): Long
 
+    @Transaction
+    suspend fun insertIfPathAvailable(folder: TeacherFolderEntity): Long {
+        check(findByOwnerParentAndName(folder.ownerUid, folder.parentFolderId, folder.name).isEmpty()) {
+            "پوشه‌ای با همین نام در این مسیر وجود دارد."
+        }
+        return insert(folder)
+    }
+
     @Update
     suspend fun update(folder: TeacherFolderEntity)
+
+    @Transaction
+    suspend fun updateIfPathAvailable(folder: TeacherFolderEntity) {
+        check(findByOwnerParentAndName(folder.ownerUid, folder.parentFolderId, folder.name)
+            .none { it.id != folder.id }) {
+            "پوشه‌ای با همین نام در این مسیر وجود دارد."
+        }
+        update(folder)
+    }
 
     @Delete
     suspend fun delete(folder: TeacherFolderEntity)
