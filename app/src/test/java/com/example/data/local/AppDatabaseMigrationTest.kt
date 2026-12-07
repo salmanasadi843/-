@@ -1,16 +1,19 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.room.Room
 import androidx.sqlite.db.SupportSQLiteOpenHelper
 import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import kotlinx.coroutines.runBlocking
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -89,4 +92,27 @@ class AppDatabaseMigrationTest {
             helper.close()
         }
     }
+
+    @Test
+    fun `folder DAO rejects duplicate root paths but allows same name for another owner`() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.teacherFolderDao()
+            dao.insertIfPathAvailable(TeacherFolderEntity(ownerUid = "teacher-a", name = "فقه"))
+            try {
+                dao.insertIfPathAvailable(TeacherFolderEntity(ownerUid = "teacher-a", name = "فقه"))
+                fail("Duplicate root folder path must be rejected")
+            } catch (_: IllegalStateException) {
+                // Expected: path collision is rejected in the same transaction.
+            }
+            dao.insertIfPathAvailable(TeacherFolderEntity(ownerUid = "teacher-b", name = "فقه"))
+            assertEquals(2, dao.observeFoldersForBackup().size)
+        } finally {
+            db.close()
+        }
+    }
+
 }
