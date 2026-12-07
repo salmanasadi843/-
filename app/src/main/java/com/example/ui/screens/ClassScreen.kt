@@ -440,7 +440,7 @@ fun ClassScreen(
                     if (nameToSave.isNotBlank() && ownerUid.isNotBlank()) {
                         scope.launch {
                             runCatching {
-                                folderDao.insert(TeacherFolderEntity(ownerUid = ownerUid, name = nameToSave, parentFolderId = selectedFolderId))
+                                folderDao.insertIfPathAvailable(TeacherFolderEntity(ownerUid = ownerUid, name = nameToSave, parentFolderId = selectedFolderId))
                             }.onSuccess {
                                 newFolderName = ""
                                 showCreateFolder = false
@@ -476,7 +476,7 @@ fun ClassScreen(
                                 runCatching {
                                     val ownedFolder = folderDao.getOwnedFolder(folder.id, ownerUid)
                                         ?: error("این پوشه متعلق به حساب فعلی نیست.")
-                                    folderDao.update(ownedFolder.copy(name = cleanName))
+                                    folderDao.updateIfPathAvailable(ownedFolder.copy(name = cleanName))
                                 }.onSuccess {
                                     folderToRename = null
                                 }.onFailure {
