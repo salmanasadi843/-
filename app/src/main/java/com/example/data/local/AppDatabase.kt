@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [LectureEntity::class, ClassEntity::class, CourseEntity::class, TeacherFolderEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -106,6 +106,17 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Preserve all folders, including legacy duplicate root paths.
+                // Path uniqueness is enforced transactionally by TeacherFolderDao.
+                db.execSQL("ALTER TABLE teacher_folders ADD COLUMN parentFolderKey INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE teacher_folders SET parentFolderKey = COALESCE(parentFolderId, 0)")
+                db.execSQL("DROP INDEX IF EXISTS index_teacher_folders_ownerUid_parentFolderId_name")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_teacher_folders_ownerUid_parentFolderKey_name ON teacher_folders(ownerUid, parentFolderKey, name)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -116,7 +127,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ostadyar_lecture_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                 INSTANCE = instance
                 instance
