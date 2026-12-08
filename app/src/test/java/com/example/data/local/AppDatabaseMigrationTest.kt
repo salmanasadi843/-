@@ -128,8 +128,8 @@ class AppDatabaseMigrationTest {
                             id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                             name TEXT NOT NULL, teacherName TEXT NOT NULL,
                             description TEXT NOT NULL, term TEXT NOT NULL,
-                            classDateMillis INTEGER NOT NULL, isPublished INTEGER NOT NULL,
-                            createdAtMillis INTEGER NOT NULL, ownerUid TEXT NOT NULL,
+                            classDateMillis INTEGER NOT NULL DEFAULT 0, isPublished INTEGER NOT NULL DEFAULT 1,
+                            createdAtMillis INTEGER NOT NULL, ownerUid TEXT NOT NULL DEFAULT '',
                             folderId INTEGER
                         )
                     """.trimIndent())
@@ -150,10 +150,10 @@ class AppDatabaseMigrationTest {
                             professorName TEXT NOT NULL, classId INTEGER, courseId INTEGER,
                             dateMillis INTEGER NOT NULL, audioFilePath TEXT, audioUrl TEXT,
                             audioDurationMs INTEGER NOT NULL, transcript TEXT NOT NULL,
-                            originalTranscript TEXT NOT NULL, aiSummary TEXT, aiKeyPoints TEXT,
+                            originalTranscript TEXT NOT NULL DEFAULT '', aiSummary TEXT, aiKeyPoints TEXT,
                             aiQuizJson TEXT, tags TEXT NOT NULL, isFavorite INTEGER NOT NULL,
-                            isPublished INTEGER NOT NULL, lastEditedMillis INTEGER NOT NULL,
-                            sortOrder INTEGER NOT NULL
+                            isPublished INTEGER NOT NULL DEFAULT 1, lastEditedMillis INTEGER NOT NULL,
+                            sortOrder INTEGER NOT NULL DEFAULT 0
                         )
                     """.trimIndent())
                     db.execSQL("""
