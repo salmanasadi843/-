@@ -186,9 +186,9 @@ class AppDatabaseMigrationTest {
             .allowMainThreadQueries()
             .build()
         try {
-            assertEquals(1, room.classDao().getById(1L)?.id)
-            assertEquals(1, room.courseDao().getById(2L)?.classId)
-            assertEquals(1, room.lectureDao().getLectureById(3L)?.classId)
+            assertEquals(1L, room.classDao().getById(1L)?.id)
+            assertEquals(1L, room.courseDao().getById(2L)?.classId)
+            assertEquals(1L, room.lectureDao().getLectureById(3L)?.classId)
             val folders = room.teacherFolderDao().observeFoldersForBackup()
             assertEquals(2, folders.size)
             assertTrue(folders.all { it.parentFolderKey == 0L })
