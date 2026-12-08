@@ -116,7 +116,7 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun `room opens a complete version 8 database through the 8 to 9 migration`() {
+    fun `room opens a complete version 8 database through the 8 to 9 migration`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-e2e-${System.nanoTime()}"
         val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
