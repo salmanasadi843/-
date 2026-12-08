@@ -138,8 +138,7 @@ class AppDatabaseMigrationTest {
                             id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                             classId INTEGER NOT NULL, name TEXT NOT NULL,
                             teacherName TEXT NOT NULL, description TEXT NOT NULL,
-                            createdAtMillis INTEGER NOT NULL,
-                            FOREIGN KEY(classId) REFERENCES classes(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                            createdAtMillis INTEGER NOT NULL
                         )
                     """.trimIndent())
                     db.execSQL("CREATE INDEX index_courses_classId ON courses(classId)")
