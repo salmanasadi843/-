@@ -115,4 +115,88 @@ class AppDatabaseMigrationTest {
         }
     }
 
+    @Test
+    fun `room opens a complete version 8 database through the 8 to 9 migration`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "migration-e2e-${System.nanoTime()}"
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(name)
+            .callback(object : SupportSQLiteOpenHelper.Callback(8) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("""
+                        CREATE TABLE classes (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            name TEXT NOT NULL, teacherName TEXT NOT NULL,
+                            description TEXT NOT NULL, term TEXT NOT NULL,
+                            classDateMillis INTEGER NOT NULL, isPublished INTEGER NOT NULL,
+                            createdAtMillis INTEGER NOT NULL, ownerUid TEXT NOT NULL,
+                            folderId INTEGER
+                        )
+                    """.trimIndent())
+                    db.execSQL("""
+                        CREATE TABLE courses (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            classId INTEGER NOT NULL, name TEXT NOT NULL,
+                            teacherName TEXT NOT NULL, description TEXT NOT NULL,
+                            createdAtMillis INTEGER NOT NULL,
+                            FOREIGN KEY(classId) REFERENCES classes(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                        )
+                    """.trimIndent())
+                    db.execSQL("CREATE INDEX index_courses_classId ON courses(classId)")
+                    db.execSQL("""
+                        CREATE TABLE lectures (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            title TEXT NOT NULL, courseName TEXT NOT NULL,
+                            professorName TEXT NOT NULL, classId INTEGER, courseId INTEGER,
+                            dateMillis INTEGER NOT NULL, audioFilePath TEXT, audioUrl TEXT,
+                            audioDurationMs INTEGER NOT NULL, transcript TEXT NOT NULL,
+                            originalTranscript TEXT NOT NULL, aiSummary TEXT, aiKeyPoints TEXT,
+                            aiQuizJson TEXT, tags TEXT NOT NULL, isFavorite INTEGER NOT NULL,
+                            isPublished INTEGER NOT NULL, lastEditedMillis INTEGER NOT NULL,
+                            sortOrder INTEGER NOT NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("""
+                        CREATE TABLE teacher_folders (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            ownerUid TEXT NOT NULL, name TEXT NOT NULL,
+                            parentFolderId INTEGER, createdAtMillis INTEGER NOT NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("CREATE UNIQUE INDEX index_teacher_folders_ownerUid_parentFolderId_name ON teacher_folders(ownerUid, parentFolderId, name)")
+                    db.execSQL("INSERT INTO classes VALUES (1, 'فقه', 'استاد', '', '', 100, 1, 100, 'teacher-a', NULL)")
+                    db.execSQL("INSERT INTO courses VALUES (2, 1, 'بیع', 'استاد', '', 100)")
+                    db.execSQL("INSERT INTO lectures VALUES (3, 'جلسه اول', 'بیع', 'استاد', 1, 2, 100, NULL, NULL, 0, 'متن', 'متن', NULL, NULL, NULL, '', 0, 1, 100, 0)")
+                    db.execSQL("INSERT INTO teacher_folders VALUES (10, 'teacher-a', 'ریشه', NULL, 100)")
+                    db.execSQL("INSERT INTO teacher_folders VALUES (11, 'teacher-a', 'ریشه', NULL, 101)")
+                }
+
+                override fun onUpgrade(
+                    db: androidx.sqlite.db.SupportSQLiteDatabase,
+                    oldVersion: Int,
+                    newVersion: Int
+                ) = Unit
+            })
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(configuration)
+        helper.writableDatabase
+        helper.close()
+
+        val room = Room.databaseBuilder(context, AppDatabase::class.java, name)
+            .addMigrations(AppDatabase.MIGRATION_8_9)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            assertEquals(1, room.classDao().getById(1L)?.id)
+            assertEquals(1, room.courseDao().getById(2L)?.classId)
+            assertEquals(1, room.lectureDao().getLectureById(3L)?.classId)
+            val folders = room.teacherFolderDao().observeFoldersForBackup()
+            assertEquals(2, folders.size)
+            assertTrue(folders.all { it.parentFolderKey == 0L })
+        } finally {
+            room.close()
+            context.deleteDatabase(name)
+        }
+    }
+
 }
