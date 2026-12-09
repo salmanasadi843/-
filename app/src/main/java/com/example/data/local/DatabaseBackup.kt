@@ -43,7 +43,15 @@ object DatabaseBackup {
         } ?: error("فایل پشتیبان خوانده نشد.")
         val root = JSONObject(text)
         require(root.optString("format") == "darsyar-backup") { "این فایل، پشتیبان معتبر درس‌یار نیست." }
-        require(root.optInt("version") in 1..2) { "نسخه فایل پشتیبان پشتیبانی نمی‌شود." }
+        val backupVersion = root.optInt("version")
+        require(backupVersion in 1..2) { "نسخه فایل پشتیبان پشتیبانی نمی‌شود." }
+        PortableBackupShape.validate(
+            version = backupVersion,
+            hasClasses = root.optJSONArray("classes") != null,
+            hasCourses = root.optJSONArray("courses") != null,
+            hasLectures = root.optJSONArray("lectures") != null,
+            hasFolders = root.optJSONArray("folders") != null
+        )
 
         val lectures = root.optJSONArray("lectures").toEntitiesTyped { it.toLecture() }
         val classes = root.optJSONArray("classes").toEntitiesTyped { it.toClassEntity() }
