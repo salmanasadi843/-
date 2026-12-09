@@ -148,6 +148,64 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
+    fun `migration refuses orphan courses without modifying legacy tables`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val configuration = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(null)
+            .callback(object : SupportSQLiteOpenHelper.Callback(8) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE classes (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL)")
+                    db.execSQL("""
+                        CREATE TABLE courses (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            classId INTEGER NOT NULL, name TEXT NOT NULL,
+                            teacherName TEXT NOT NULL, description TEXT NOT NULL,
+                            createdAtMillis INTEGER NOT NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("CREATE TABLE teacher_folders (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, ownerUid TEXT NOT NULL, name TEXT NOT NULL, parentFolderId INTEGER, createdAtMillis INTEGER NOT NULL)")
+                    db.execSQL("INSERT INTO courses VALUES (7, 999, 'درس یتیم', 'استاد', '', 100)")
+                }
+
+                override fun onUpgrade(
+                    db: androidx.sqlite.db.SupportSQLiteDatabase,
+                    oldVersion: Int,
+                    newVersion: Int
+                ) = Unit
+            })
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(configuration)
+        try {
+            val db = helper.writableDatabase
+            try {
+                AppDatabase.MIGRATION_8_9.migrate(db)
+                fail("Migration must reject courses without a matching class")
+            } catch (expected: IllegalStateException) {
+                assertTrue(expected.message.orEmpty().contains("درس‌هایی"))
+            }
+            val rows = db.query("SELECT id, classId FROM courses")
+            rows.use {
+                assertTrue(it.moveToFirst())
+                assertEquals(7L, it.getLong(0))
+                assertEquals(999L, it.getLong(1))
+                assertFalse(it.moveToNext())
+            }
+            val columns = db.query("PRAGMA table_info('teacher_folders')")
+            columns.use {
+                var hasParentKey = false
+                while (it.moveToNext()) {
+                    if (it.getString(it.getColumnIndexOrThrow("name")) == "parentFolderKey") {
+                        hasParentKey = true
+                    }
+                }
+                assertFalse(hasParentKey)
+            }
+        } finally {
+            helper.close()
+        }
+    }
+
+    @Test
     fun `room opens a complete version 8 database through the 8 to 9 migration`() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val name = "migration-e2e-${System.nanoTime()}"
@@ -224,6 +282,12 @@ class AppDatabaseMigrationTest {
             val folders = room.teacherFolderDao().observeFoldersForBackup()
             assertEquals(2, folders.size)
             assertTrue(folders.all { it.parentFolderKey == 0L })
+            val foreignKeys = room.openHelper.readableDatabase.query("PRAGMA foreign_key_list('courses')")
+            foreignKeys.use {
+                assertTrue(it.moveToFirst())
+                assertEquals("classes", it.getString(it.getColumnIndexOrThrow("table")))
+                assertEquals("CASCADE", it.getString(it.getColumnIndexOrThrow("on_delete")))
+            }
         } finally {
             room.close()
             context.deleteDatabase(name)
