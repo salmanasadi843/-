@@ -26,6 +26,24 @@ class AppDatabaseMigrationTest {
             .callback(object : SupportSQLiteOpenHelper.Callback(8) {
                 override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
                     db.execSQL("""
+                        CREATE TABLE classes (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("""
+                        CREATE TABLE courses (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            classId INTEGER NOT NULL,
+                            name TEXT NOT NULL,
+                            teacherName TEXT NOT NULL,
+                            description TEXT NOT NULL,
+                            createdAtMillis INTEGER NOT NULL
+                        )
+                    """.trimIndent())
+                    db.execSQL("CREATE INDEX index_courses_classId ON courses(classId)")
+                    db.execSQL("INSERT INTO classes(id) VALUES (1)")
+                    db.execSQL("INSERT INTO courses VALUES (20, 1, 'بیع', 'استاد', '', 100)")
+                    db.execSQL("""
                         CREATE TABLE teacher_folders (
                             id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                             ownerUid TEXT NOT NULL,
@@ -51,6 +69,20 @@ class AppDatabaseMigrationTest {
         try {
             val db = helper.writableDatabase
             AppDatabase.MIGRATION_8_9.migrate(db)
+
+            val courseRows = db.query("SELECT id, classId FROM courses")
+            courseRows.use {
+                assertTrue(it.moveToFirst())
+                assertEquals(20L, it.getLong(0))
+                assertEquals(1L, it.getLong(1))
+                assertFalse(it.moveToNext())
+            }
+            val foreignKeys = db.query("PRAGMA foreign_key_list('courses')")
+            foreignKeys.use {
+                assertTrue(it.moveToFirst())
+                assertEquals("classes", it.getString(it.getColumnIndexOrThrow("table")))
+                assertEquals("CASCADE", it.getString(it.getColumnIndexOrThrow("on_delete")))
+            }
 
             val rows = db.query("SELECT id, parentFolderId, parentFolderKey FROM teacher_folders ORDER BY id")
             rows.use {
