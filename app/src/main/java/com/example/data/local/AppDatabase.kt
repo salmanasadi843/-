@@ -108,6 +108,38 @@ abstract class AppDatabase : RoomDatabase() {
 
         internal val MIGRATION_8_9 = object : Migration(8, 9) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                // The historical 2->3 migration created courses without the foreign key
+                // declared by the current Room entity. Check for orphans before rebuilding:
+                // never silently discard or rewrite a course whose class is missing.
+                val orphanCount = db.query(
+                    "SELECT COUNT(*) FROM courses c LEFT JOIN classes cl ON cl.id = c.classId WHERE cl.id IS NULL"
+                ).use { cursor ->
+                    check(cursor.moveToFirst())
+                    cursor.getLong(0)
+                }
+                check(orphanCount == 0L) {
+                    "Cannot migrate courses: $orphanCount orphan course row(s) reference missing classes."
+                }
+
+                db.execSQL("""
+                    CREATE TABLE courses_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        classId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        teacherName TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        FOREIGN KEY(classId) REFERENCES classes(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO courses_new (id, classId, name, teacherName, description, createdAtMillis)
+                    SELECT id, classId, name, teacherName, description, createdAtMillis FROM courses
+                """.trimIndent())
+                db.execSQL("DROP TABLE courses")
+                db.execSQL("ALTER TABLE courses_new RENAME TO courses")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_courses_classId ON courses(classId)")
+
                 // Preserve all folders, including legacy duplicate root paths.
                 // Path uniqueness is enforced transactionally by TeacherFolderDao.
                 db.execSQL("ALTER TABLE teacher_folders ADD COLUMN parentFolderKey INTEGER NOT NULL DEFAULT 0")
