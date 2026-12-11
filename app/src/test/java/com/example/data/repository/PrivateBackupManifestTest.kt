@@ -12,6 +12,45 @@ class PrivateBackupManifestTest {
     }
 
     @Test
+    fun acceptsSchemaOnePrivateBackupFixture() {
+        LegacyBackupShape.validate(
+            mapOf(
+                "schemaVersion" to 1L,
+                "ownerUid" to "teacher-1",
+                "classes" to listOf(mapOf("id" to 11L, "ownerUid" to "teacher-1")),
+                "courses" to listOf(mapOf("id" to 21L, "classId" to 11L)),
+                "lectures" to listOf(mapOf("id" to 31L, "classId" to 11L, "courseId" to 21L))
+            )
+        )
+    }
+
+    @Test
+    fun rejectsLegacyBackupWithMalformedRecordInsteadOfTreatingItAsEmpty() {
+        assertThrows(IllegalStateException::class.java) {
+            LegacyBackupShape.validate(
+                mapOf(
+                    "classes" to listOf(mapOf("name" to "فقه")),
+                    "courses" to emptyList<Any>(),
+                    "lectures" to emptyList<Any>()
+                )
+            )
+        }
+    }
+
+    @Test
+    fun rejectsLegacyCourseWithoutClassReference() {
+        assertThrows(IllegalStateException::class.java) {
+            LegacyBackupShape.validate(
+                mapOf(
+                    "classes" to listOf(mapOf("id" to 11L)),
+                    "courses" to listOf(mapOf("id" to 21L)),
+                    "lectures" to emptyList<Any>()
+                )
+            )
+        }
+    }
+
+    @Test
     fun rejectsMissingLegacyBackupData() {
         assertThrows(IllegalStateException::class.java) {
             LegacyBackupShape.validate(null)
