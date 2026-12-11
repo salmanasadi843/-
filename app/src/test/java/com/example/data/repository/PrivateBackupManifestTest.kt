@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivateBackupManifestTest {
@@ -73,6 +74,70 @@ class PrivateBackupManifestTest {
         }
     }
 
+
+
+    @Test
+    fun splitsLargeManifestIntoBoundedChunks() {
+        val ids = (1..100).map { "generation-1__lecture_${it}" }
+        val chunks = PrivateBackupManifest.chunkRecordIds("generation-1", ids, maxBytes = 700)
+        assertTrue(chunks.size > 1)
+        assertEquals(ids, chunks.flatten())
+        assertTrue(chunks.all { chunk ->
+            chunk.sumOf { it.toByteArray(Charsets.UTF_8).size + 8 } + 256 <= 700
+        })
+    }
+
+    @Test
+    fun validatesChunkedManifestAndExactRecordSet() {
+        val ids = listOf("class_1", "lecture_2", "folder_3")
+        val actual = ids.associateWith { "generation-1" }
+        val restored = PrivateBackupManifest.validateChunked(
+            snapshotId = "generation-1",
+            expectedRecordCount = 3,
+            expectedManifestChunkCount = 2,
+            chunks = listOf(
+                PrivateBackupManifest.Chunk(0, listOf("class_1", "lecture_2")),
+                PrivateBackupManifest.Chunk(1, listOf("folder_3"))
+            ),
+            actualSnapshotIds = actual
+        )
+        assertEquals(ids, restored)
+    }
+
+    @Test
+    fun rejectsMissingChunkOrDuplicateChunkIndex() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PrivateBackupManifest.validateChunked(
+                "generation-1", 2, 2,
+                listOf(PrivateBackupManifest.Chunk(0, listOf("class_1"))),
+                mapOf("class_1" to "generation-1")
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PrivateBackupManifest.validateChunked(
+                "generation-1", 2, 2,
+                listOf(
+                    PrivateBackupManifest.Chunk(0, listOf("class_1")),
+                    PrivateBackupManifest.Chunk(0, listOf("lecture_2"))
+                ),
+                mapOf("class_1" to "generation-1", "lecture_2" to "generation-1")
+            )
+        }
+    }
+
+    @Test
+    fun rejectsDuplicateIdsAcrossManifestChunks() {
+        assertThrows(IllegalArgumentException::class.java) {
+            PrivateBackupManifest.validateChunked(
+                "generation-1", 2, 2,
+                listOf(
+                    PrivateBackupManifest.Chunk(0, listOf("class_1")),
+                    PrivateBackupManifest.Chunk(1, listOf("class_1"))
+                ),
+                mapOf("class_1" to "generation-1")
+            )
+        }
+    }
 
     @Test
     fun acceptsExactSnapshotManifest() {
