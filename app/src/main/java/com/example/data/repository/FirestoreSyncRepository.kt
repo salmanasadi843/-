@@ -37,8 +37,9 @@ class FirestoreSyncRepository(
     private val firestore: FirebaseFirestore = FirebaseFirestore.getInstance()
 ) {
     private companion object {
-        const val SCHEMA_VERSION = 3L
-        const val PREVIOUS_SCHEMA_VERSION = 2L
+        const val SCHEMA_VERSION = 4L
+        const val PREVIOUS_SCHEMA_VERSION = 3L
+        const val SCHEMA_TWO_VERSION = 2L
         const val LEGACY_SCHEMA_VERSION = 1L
         const val TEACHER_DATA = "teacher_data"
         const val SHARED_MATERIALS = "shared_materials"
@@ -58,10 +59,14 @@ class FirestoreSyncRepository(
                 true
             }
             SCHEMA_VERSION -> {
-                restoreRecordDocuments(uid, requireManifest = true)
+                restoreRecordDocuments(uid, requireManifest = true, chunkedManifest = true)
                 true
             }
             PREVIOUS_SCHEMA_VERSION -> {
+                restoreRecordDocuments(uid, requireManifest = true)
+                true
+            }
+            SCHEMA_TWO_VERSION -> {
                 restoreRecordDocuments(uid, requireManifest = false)
                 true
             }
@@ -117,6 +122,16 @@ class FirestoreSyncRepository(
             "ارتباط یکی از جلسات با کلاس یا درس معتبر نیست؛ پشتیبان ابری تغییر نکرد."
         }
 
+        // Keep folder metadata as individual records too; the root manifest stays small.
+        val folderRows = teacherFolderDao?.observeFoldersForBackup()?.filter { it.ownerUid == uid }.orEmpty()
+        val folderIds = folderRows.map { it.id }.toSet()
+        check(folderRows.all { it.id > 0L } && folderIds.size == folderRows.size &&
+            folderRows.all { it.parentFolderId == null || it.parentFolderId in folderIds } &&
+            classes.all { it.folderId == null || it.folderId in folderIds }
+        ) {
+            "ساختار پوشه‌ها یا ارتباط کلاس‌ها با پوشه‌ها معتبر نیست؛ پشتیبان ابری تغییر نکرد."
+        }
+
         // Every generation gets immutable document IDs. An interrupted upload can
         // never overwrite the generation still referenced by the root manifest.
         val desired = linkedMapOf<String, Map<String, Any?>>()
@@ -129,33 +144,35 @@ class FirestoreSyncRepository(
         lectures.forEach {
             desired["${snapshotId}__lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap()
         }
+        folderRows.forEach {
+            desired["${snapshotId}__folder_${it.id}"] = mapOf("recordType" to "folder") + it.toCloudMap()
+        }
         val snapshotRecords = desired.mapValues { (_, data) -> data + ("snapshotId" to snapshotId) }
+        val manifestChunks = PrivateBackupManifest.chunkRecordIds(snapshotId, snapshotRecords.keys.toList())
+        val manifestRecords = manifestChunks.mapIndexed { index, ids ->
+            "${snapshotId}__manifest_${index}" to mapOf<String, Any?>(
+                "recordType" to "manifest",
+                "snapshotId" to snapshotId,
+                "chunkIndex" to index,
+                "recordIds" to ids
+            )
+        }.toMap()
 
         // Preflight every document before writing anything. Firestore's document
         // limit is 1 MiB; keep a safety margin for metadata and serialization overhead.
-        snapshotRecords.forEach { (id, data) ->
+        (snapshotRecords + manifestRecords).forEach { (id, data) ->
             val bytes = JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
             check(bytes < 850_000) {
                 "رکورد $id برای یک سند ابری بیش از حد بزرگ است؛ هیچ تغییری در پشتیبان ابری انجام نشد."
             }
         }
 
-        // Keep folder metadata in the existing owner document, avoiding new Firebase rule paths.
-        val folderRows = teacherFolderDao?.observeFoldersForBackup()?.filter { it.ownerUid == uid }.orEmpty()
-        val folderIds = folderRows.map { it.id }.toSet()
-        check(folderRows.all { it.id > 0L } && folderIds.size == folderRows.size &&
-            folderRows.all { it.parentFolderId == null || it.parentFolderId in folderIds } &&
-            classes.all { it.folderId == null || it.folderId in folderIds }
-        ) {
-            "ساختار پوشه‌ها یا ارتباط کلاس‌ها با پوشه‌ها معتبر نیست؛ پشتیبان ابری تغییر نکرد."
-        }
         val rootData = mapOf<String, Any?>(
             "schemaVersion" to SCHEMA_VERSION,
             "ownerUid" to uid,
             "recordCount" to snapshotRecords.size,
             "snapshotId" to snapshotId,
-            "recordIds" to snapshotRecords.keys.toList(),
-            "folders" to folderRows.map { it.toCloudMap() },
+            "manifestChunkCount" to manifestRecords.size,
             "updatedAt" to FieldValue.serverTimestamp()
         )
         val rootBytes = JSONObject(rootData).toString().toByteArray(Charsets.UTF_8).size
@@ -165,7 +182,7 @@ class FirestoreSyncRepository(
 
         // Non-destructive backup: upsert current records, but never delete cloud-only
         // records automatically. A local omission may be caused by an incomplete restore.
-        val writeEntries = snapshotRecords.entries.toList()
+        val writeEntries = (snapshotRecords + manifestRecords).entries.toList()
         FirestoreBatchSizer.chunk(writeEntries, estimatedBytes = { (_, data) ->
             JSONObject(data).toString().toByteArray(Charsets.UTF_8).size
         }).forEach { chunk ->
@@ -180,7 +197,11 @@ class FirestoreSyncRepository(
         root.set(rootData).awaitResult()
     }
 
-    private suspend fun restoreRecordDocuments(uid: String, requireManifest: Boolean) {
+    private suspend fun restoreRecordDocuments(
+        uid: String,
+        requireManifest: Boolean,
+        chunkedManifest: Boolean = false
+    ) {
         val rootSnapshot = firestore.collection(TEACHER_DATA).document(uid).get().awaitResult()
         val rootOwnerUid = rootSnapshot.getString("ownerUid")
         check(rootOwnerUid == uid) {
@@ -212,7 +233,41 @@ class FirestoreSyncRepository(
                 "نسل جدید پشتیبان فاقد شناسهٔ نسل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
             }
         }
-        val documents = if (!snapshotId.isNullOrBlank()) {
+        val documents = if (chunkedManifest) {
+            check(!snapshotId.isNullOrBlank()) {
+                "نسل جدید پشتیبان فاقد شناسهٔ نسل است؛ اطلاعات محلی دست‌نخورده باقی ماند."
+            }
+            val manifestDocs = allDocuments.filter { it.getString("recordType") == "manifest" }
+            val recordDocs = allDocuments.filter { it.getString("recordType") != "manifest" }
+            val chunkCount = rootSnapshot.getLong("manifestChunkCount")
+                ?: throw IllegalStateException("تعداد بخش‌های فهرست پشتیبان مشخص نیست.")
+            val chunks = manifestDocs.map { doc ->
+                val data = doc.data ?: throw IllegalStateException("یکی از بخش‌های فهرست پشتیبان خالی است.")
+                val index = (data["chunkIndex"] as? Number)?.toInt()
+                    ?: throw IllegalStateException("شمارهٔ بخش فهرست پشتیبان معتبر نیست.")
+                check(doc.id == "${snapshotId}__manifest_${index}") {
+                    "شناسهٔ سند فهرست پشتیبان معتبر نیست."
+                }
+                val rawIds = data["recordIds"] as? List<*>
+                    ?: throw IllegalStateException("فهرست شناسه‌های یک بخش پشتیبان ناقص است.")
+                PrivateBackupManifest.Chunk(index, rawIds.map {
+                    it as? String ?: throw IllegalStateException("شناسه‌ای در فهرست پشتیبان معتبر نیست.")
+                })
+            }
+            val expectedIds = PrivateBackupManifest.validateChunked(
+                snapshotId = snapshotId,
+                expectedRecordCount = expectedRecordCount,
+                expectedManifestChunkCount = chunkCount,
+                chunks = chunks,
+                actualSnapshotIds = recordDocs.associate { it.id to (it.getString("snapshotId") ?: "") }
+            )
+            val byId = recordDocs.associateBy { it.id }
+            expectedIds.map { id ->
+                byId[id] ?: throw IllegalStateException(
+                    "رکورد $id از نسل پشتیبان دریافت نشد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                )
+            }
+        } else if (!snapshotId.isNullOrBlank()) {
             val rawIds = rootSnapshot.get("recordIds") as? List<*>
                 ?: throw IllegalStateException(
                     "فهرست شناسه‌های نسل پشتیبان ناقص است؛ اطلاعات محلی دست‌نخورده باقی ماند."
@@ -222,14 +277,13 @@ class FirestoreSyncRepository(
                     "شناسه‌ای در فهرست پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
                 )
             }
-            val actual = allDocuments
             PrivateBackupManifest.validate(
                 snapshotId = snapshotId,
                 expectedRecordCount = expectedRecordCount,
                 expectedRecordIds = expectedIds,
-                actualSnapshotIds = actual.associate { it.id to (it.getString("snapshotId") ?: "") }
+                actualSnapshotIds = allDocuments.associate { it.id to (it.getString("snapshotId") ?: "") }
             )
-            val byId = actual.associateBy { it.id }
+            val byId = allDocuments.associateBy { it.id }
             expectedIds.map { id ->
                 byId[id] ?: throw IllegalStateException(
                     "رکورد $id از نسل پشتیبان دریافت نشد؛ اطلاعات محلی دست‌نخورده باقی ماند."
@@ -246,7 +300,7 @@ class FirestoreSyncRepository(
         val classes = mutableListOf<ClassEntity>()
         val courses = mutableListOf<CourseEntity>()
         val lectures = mutableListOf<LectureEntity>()
-        val rawFolders = rootSnapshot.get("folders") as? List<*>
+        val rawFolders = if (chunkedManifest) emptyList<Any?>() else rootSnapshot.get("folders") as? List<*>
             ?: if (!snapshotId.isNullOrBlank()) {
                 throw IllegalStateException(
                     "فهرست پوشه‌های این نسل پشتیبان موجود نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
@@ -257,7 +311,7 @@ class FirestoreSyncRepository(
                 ?: throw IllegalStateException(
                     "ساختار یکی از پوشه‌های پشتیبان معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
                 )
-        }
+        }.toMutableList()
 
         documents.forEach { document ->
             val data = document.data ?: throw IllegalStateException(
@@ -293,6 +347,13 @@ class FirestoreSyncRepository(
                         "شناسه سند جلسه با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
                     }
                     lectures += entity
+                }
+                "folder" -> {
+                    val entity = data.toFolderEntity()
+                    check(document.id == "${snapshotId}__folder_${entity.id}") {
+                        "شناسه سند پوشه با محتوای آن تطبیق ندارد؛ اطلاعات محلی دست‌نخورده باقی ماند."
+                    }
+                    folders += entity
                 }
                 else -> throw IllegalStateException(
                     "نوع یکی از رکوردهای پشتیبان ابری معتبر نیست؛ اطلاعات محلی دست‌نخورده باقی ماند."
