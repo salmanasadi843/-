@@ -141,8 +141,46 @@ class FirestoreSyncRepository(
         courses.forEach {
             desired["${snapshotId}__course_${it.id}"] = mapOf("recordType" to "course") + it.toCloudMap()
         }
-        lectures.forEach {
-            desired["${snapshotId}__lecture_${it.id}"] = mapOf("recordType" to "lecture") + it.toCloudMap()
+        lectures.forEach { lecture ->
+            val lectureData = lecture.toCloudMap().toMutableMap()
+            val externalTextFields = linkedMapOf<String, Int>()
+            fun lectureDocumentBytes(): Int = JSONObject(
+                mapOf("recordType" to "lecture") + lectureData + ("snapshotId" to snapshotId)
+            ).toString().toByteArray(Charsets.UTF_8).size
+
+            // Externalize the largest text fields only when needed, keeping the
+            // parent lecture comfortably below Firestore's 1 MiB document ceiling.
+            val textCandidates = LectureTextChunks.allowedFields.mapNotNull { field ->
+                (lectureData[field] as? String)?.takeIf { it.isNotEmpty() }?.let { value ->
+                    field to value.toByteArray(Charsets.UTF_8).size
+                }
+            }.sortedByDescending { it.second }
+
+            for ((field, _) in textCandidates) {
+                if (lectureDocumentBytes() <= 600_000) break
+                val value = lectureData[field] as? String ?: continue
+                val parts = LectureTextChunks.split(lecture.id, field, value)
+                externalTextFields[field] = parts.size
+                lectureData[field] = ""
+                parts.forEach { part ->
+                    val chunkId = LectureTextChunks.documentId(
+                        snapshotId, lecture.id, field, part.index
+                    )
+                    desired[chunkId] = mapOf(
+                        "recordType" to "lecture_text",
+                        "snapshotId" to snapshotId,
+                        "lectureId" to part.lectureId,
+                        "field" to part.field,
+                        "chunkIndex" to part.index,
+                        "content" to part.content
+                    )
+                }
+            }
+            if (externalTextFields.isNotEmpty()) {
+                lectureData["externalTextFields"] = externalTextFields
+            }
+            desired["${snapshotId}__lecture_${lecture.id}"] =
+                mapOf("recordType" to "lecture") + lectureData
         }
         folderRows.forEach {
             desired["${snapshotId}__folder_${it.id}"] = mapOf("recordType" to "folder") + it.toCloudMap()
@@ -313,7 +351,48 @@ class FirestoreSyncRepository(
                 )
         }.toMutableList()
 
-        documents.forEach { document ->
+        // Schema 4 may externalize long lecture text into independently bounded
+        // records. Validate the complete reference/chunk set before any Room write.
+        val restoredLectureText = if (chunkedManifest) {
+            val references = documents
+                .filter { it.getString("recordType") == "lecture" }
+                .associate { lectureDoc ->
+                    val data = lectureDoc.data
+                        ?: throw IllegalStateException("یکی از رکوردهای جلسه خالی است.")
+                    val lectureId = (data["id"] as? Number)?.toLong()
+                        ?: throw IllegalStateException("شناسه جلسه برای متن چندبخشی معتبر نیست.")
+                    val rawReferences = data["externalTextFields"] as? Map<*, *> ?: emptyMap<Any, Any>()
+                    val fieldCounts = rawReferences.entries.associate { (rawField, rawCount) ->
+                        val field = rawField as? String
+                            ?: throw IllegalStateException("نام فیلد متن چندبخشی معتبر نیست.")
+                        val count = (rawCount as? Number)?.toInt()
+                            ?: throw IllegalStateException("تعداد بخش‌های متن جلسه معتبر نیست.")
+                        field to count
+                    }
+                    lectureId to fieldCounts
+                }
+            val textChunks = documents
+                .filter { it.getString("recordType") == "lecture_text" }
+                .map { chunkDoc ->
+                    val data = chunkDoc.data
+                        ?: throw IllegalStateException("یکی از بخش‌های متن جلسه خالی است.")
+                    val lectureId = (data["lectureId"] as? Number)?.toLong()
+                        ?: throw IllegalStateException("شناسه جلسه در بخش متن معتبر نیست.")
+                    val field = data["field"] as? String
+                        ?: throw IllegalStateException("نام فیلد در بخش متن معتبر نیست.")
+                    val index = (data["chunkIndex"] as? Number)?.toInt()
+                        ?: throw IllegalStateException("شماره بخش متن جلسه معتبر نیست.")
+                    check(chunkDoc.id == LectureTextChunks.documentId(snapshotId!!, lectureId, field, index)) {
+                        "شناسه سند بخش متن جلسه با محتوای آن تطبیق ندارد."
+                    }
+                    val content = data["content"] as? String
+                        ?: throw IllegalStateException("محتوای بخش متن جلسه معتبر نیست.")
+                    LectureTextChunks.Chunk(lectureId, field, index, content)
+                }
+            LectureTextChunks.validateAndAssemble(snapshotId!!, references, textChunks)
+        } else emptyMap()
+
+        documents.filter { it.getString("recordType") != "lecture_text" }.forEach { document ->
             val data = document.data ?: throw IllegalStateException(
                 "یکی از رکوردهای پشتیبان ابری خالی است؛ اطلاعات محلی دست‌نخورده باقی ماند."
             )
@@ -339,7 +418,17 @@ class FirestoreSyncRepository(
                     courses += entity
                 }
                 "lecture" -> {
-                    val entity = data.toLectureEntity()
+                    val lectureId = (data["id"] as? Number)?.toLong()
+                        ?: throw IllegalStateException("شناسه جلسه در پشتیبان معتبر نیست.")
+                    val restoredData = if (chunkedManifest) {
+                        data.toMutableMap().apply {
+                            restoredLectureText.filterKeys { it.first == lectureId }.forEach { (key, value) ->
+                                this[key.second] = value
+                            }
+                            remove("externalTextFields")
+                        }
+                    } else data
+                    val entity = restoredData.toLectureEntity()
                     val expectedDocumentId = if (snapshotId.isNullOrBlank()) {
                         "lecture_${entity.id}"
                     } else "${snapshotId}__lecture_${entity.id}"
