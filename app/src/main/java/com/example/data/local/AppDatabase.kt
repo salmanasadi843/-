@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [LectureEntity::class, ClassEntity::class, CourseEntity::class, TeacherFolderEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -106,6 +106,49 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Historical migrations created courses without the foreign key now
+                // declared by CourseEntity. Refuse orphan rows rather than dropping them.
+                val orphanCount = db.query(
+                    "SELECT COUNT(*) FROM courses c LEFT JOIN classes cl ON cl.id = c.classId WHERE cl.id IS NULL"
+                ).use { cursor ->
+                    check(cursor.moveToFirst())
+                    cursor.getLong(0)
+                }
+                check(orphanCount == 0L) {
+                    "مهاجرت دیتابیس متوقف شد: درس‌هایی وجود دارند که به کلاس معتبری متصل نیستند؛ هیچ رکوردی حذف نشد."
+                }
+
+                db.execSQL("""
+                    CREATE TABLE courses_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        classId INTEGER NOT NULL,
+                        name TEXT NOT NULL,
+                        teacherName TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        createdAtMillis INTEGER NOT NULL,
+                        FOREIGN KEY(classId) REFERENCES classes(id)
+                            ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO courses_new (id, classId, name, teacherName, description, createdAtMillis)
+                    SELECT id, classId, name, teacherName, description, createdAtMillis FROM courses
+                """.trimIndent())
+                db.execSQL("DROP TABLE courses")
+                db.execSQL("ALTER TABLE courses_new RENAME TO courses")
+                db.execSQL("CREATE INDEX index_courses_classId ON courses(classId)")
+
+                // Preserve all folders, including legacy duplicate root paths.
+                // Path uniqueness is enforced transactionally by TeacherFolderDao.
+                db.execSQL("ALTER TABLE teacher_folders ADD COLUMN parentFolderKey INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE teacher_folders SET parentFolderKey = COALESCE(parentFolderId, 0)")
+                db.execSQL("DROP INDEX IF EXISTS index_teacher_folders_ownerUid_parentFolderId_name")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_teacher_folders_ownerUid_parentFolderKey_name ON teacher_folders(ownerUid, parentFolderKey, name)")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -116,8 +159,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "ostadyar_lecture_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
-                    .fallbackToDestructiveMigration(true)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     .build()
                 INSTANCE = instance
                 instance
