@@ -1,0 +1,76 @@
+name: Private Backup Firestore Emulator
+
+on:
+  push:
+    branches:
+      - "fix/safe-private-restore-v1.2.3"
+    paths:
+      - "app/src/main/java/com/example/data/repository/**"
+      - "app/src/main/java/com/example/data/local/**"
+      - "app/src/androidTest/**"
+      - "app/build.gradle.kts"
+      - "gradle/**"
+      - "firebase.private-backup-emulator.json"
+      - "firestore-tests/private-backup-emulator.rules"
+      - ".github/workflows/private-backup-firestore-emulator.yml"
+  pull_request:
+    paths:
+      - "app/src/main/java/com/example/data/repository/**"
+      - "app/src/main/java/com/example/data/local/**"
+      - "app/src/androidTest/**"
+      - "app/build.gradle.kts"
+      - "gradle/**"
+      - "firebase.private-backup-emulator.json"
+      - "firestore-tests/private-backup-emulator.rules"
+      - ".github/workflows/private-backup-firestore-emulator.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  private-backup-emulator:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Firebase emulator CLI
+        working-directory: firestore-tests
+        run: npm install
+
+      - name: Start isolated Firestore emulator
+        working-directory: firestore-tests
+        run: |
+          npx firebase emulators:start --config ../firebase.private-backup-emulator.json --only firestore --project demo-darsyar-private-backup > "$RUNNER_TEMP/private-backup-firestore.log" 2>&1 &
+          for attempt in $(seq 1 90); do
+            if (echo > /dev/tcp/127.0.0.1/8080) >/dev/null 2>&1; then
+              echo "Firestore emulator is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+          cat "$RUNNER_TEMP/private-backup-firestore.log"
+          exit 1
+
+      - name: Run Android integration test against emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          disable-animations: true
+          script: ./gradlew connectedDebugAndroidTest --stacktrace
+
+      - name: Show Firestore emulator log on failure
+        if: failure()
+        run: cat "$RUNNER_TEMP/private-backup-firestore.log"
