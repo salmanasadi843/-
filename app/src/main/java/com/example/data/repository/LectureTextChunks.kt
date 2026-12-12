@@ -89,6 +89,9 @@ internal object LectureTextChunks {
         }
         val actual = chunks.map { chunk ->
             require(chunk.lectureId > 0L && chunk.field in allowedFields && chunk.index >= 0)
+            require(chunk.content.toByteArray(Charsets.UTF_8).size <= DEFAULT_MAX_CHUNK_BYTES) {
+                "Lecture text chunk exceeds the configured document payload limit."
+            }
             documentId(snapshotId, chunk.lectureId, chunk.field, chunk.index)
         }
         require(actual.distinct().size == actual.size) { "Duplicate lecture text chunk." }
