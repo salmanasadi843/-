@@ -65,10 +65,14 @@ jobs:
 
       - name: Run Android integration test against emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           arch: x86_64
           disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: "-no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none"
           script: ./gradlew connectedDebugAndroidTest --stacktrace
 
       - name: Show Firestore emulator log on failure
