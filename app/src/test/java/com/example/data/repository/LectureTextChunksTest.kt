@@ -47,6 +47,18 @@ class LectureTextChunksTest {
     }
 
     @Test
+    fun rejectsOversizedChunkDuringRestoreValidation() {
+        val oversized = "x".repeat(LectureTextChunks.DEFAULT_MAX_CHUNK_BYTES + 1)
+        assertThrows(IllegalArgumentException::class.java) {
+            LectureTextChunks.validateAndAssemble(
+                "snap-large",
+                mapOf(5L to mapOf("transcript" to 1)),
+                listOf(LectureTextChunks.Chunk(5L, "transcript", 0, oversized))
+            )
+        }
+    }
+
+    @Test
     fun buildsStableDocumentIds() {
         assertEquals(
             "snap__lecture_text_12_transcript_3",
