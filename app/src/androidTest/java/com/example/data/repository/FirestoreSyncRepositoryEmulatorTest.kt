@@ -103,3 +103,119 @@ class FirestoreSyncRepositoryEmulatorTest {
         }
     }
 }
+
+    @Test
+    fun restoresSchemaOnePrivateBackupAndMigratesRootAfterSuccessfulUpload() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uid = "legacy-private-emulator-${UUID.randomUUID()}"
+        val appName = "legacy-private-test-${UUID.randomUUID()}"
+        val options = FirebaseOptions.Builder()
+            .setApplicationId("1:1234567890:android:abcdef1234567890")
+            .setApiKey("emulator-only-api-key")
+            .setProjectId("demo-darsyar-private-backup")
+            .build()
+        val app = FirebaseApp.initializeApp(context, options, appName)
+        assertNotNull("Test FirebaseApp must initialize", app)
+        val firestore = FirebaseFirestore.getInstance(app!!)
+        firestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setPersistenceEnabled(false)
+            .build()
+        firestore.useEmulator("10.0.2.2", 8080)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val root = firestore.collection("teacher_data").document(uid)
+            root.set(
+                mapOf(
+                    "schemaVersion" to 1L,
+                    "ownerUid" to uid,
+                    "classes" to listOf(
+                        mapOf(
+                            "id" to 71001L,
+                            "name" to "کلاس قدیمی",
+                            "teacherName" to "استاد آزمون",
+                            "description" to "",
+                            "term" to "",
+                            "classDateMillis" to 1L,
+                            "isPublished" to true,
+                            "createdAtMillis" to 1L,
+                            "ownerUid" to uid,
+                            "folderId" to null
+                        )
+                    ),
+                    "courses" to emptyList<Map<String, Any?>>(),
+                    "lectures" to emptyList<Map<String, Any?>>()
+                )
+            ).get()
+
+            val repository = FirestoreSyncRepository(
+                lectureDao = db.lectureDao(),
+                classDao = db.classDao(),
+                courseDao = db.courseDao(),
+                database = db,
+                teacherFolderDao = db.teacherFolderDao(),
+                firestore = firestore
+            )
+            assertEquals(true, repository.restoreFromCloud(uid))
+            assertNotNull(db.classDao().getById(71001L))
+            assertEquals(4L, root.get().get().getLong("schemaVersion"))
+        } finally {
+            db.close()
+            app.delete()
+        }
+    }
+
+    @Test
+    fun rejectsSchemaOnePrivateBackupWithUnownedClassWithoutChangingCloudRootOrLocalRows() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uid = "legacy-invalid-emulator-${UUID.randomUUID()}"
+        val appName = "legacy-invalid-test-${UUID.randomUUID()}"
+        val options = FirebaseOptions.Builder()
+            .setApplicationId("1:1234567890:android:abcdef1234567890")
+            .setApiKey("emulator-only-api-key")
+            .setProjectId("demo-darsyar-private-backup")
+            .build()
+        val app = FirebaseApp.initializeApp(context, options, appName)
+        assertNotNull("Test FirebaseApp must initialize", app)
+        val firestore = FirebaseFirestore.getInstance(app!!)
+        firestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setPersistenceEnabled(false)
+            .build()
+        firestore.useEmulator("10.0.2.2", 8080)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            db.classDao().insert(ClassEntity(id = 71002L, name = "رکورد محلی", ownerUid = uid))
+            val root = firestore.collection("teacher_data").document(uid)
+            root.set(
+                mapOf(
+                    "schemaVersion" to 1L,
+                    "ownerUid" to uid,
+                    "classes" to listOf(mapOf("id" to 71003L, "name" to "کلاس بدون مالک")),
+                    "courses" to emptyList<Map<String, Any?>>(),
+                    "lectures" to emptyList<Map<String, Any?>>()
+                )
+            ).get()
+
+            val repository = FirestoreSyncRepository(
+                lectureDao = db.lectureDao(),
+                classDao = db.classDao(),
+                courseDao = db.courseDao(),
+                database = db,
+                teacherFolderDao = db.teacherFolderDao(),
+                firestore = firestore
+            )
+            var failed = false
+            try {
+                repository.restoreFromCloud(uid)
+            } catch (_: IllegalStateException) {
+                failed = true
+            }
+            assertEquals(true, failed)
+            assertNotNull(db.classDao().getById(71002L))
+            assertEquals(null, db.classDao().getById(71003L))
+            assertEquals(1L, root.get().get().getLong("schemaVersion"))
+        } finally {
+            db.close()
+            app.delete()
+        }
+    }
+
