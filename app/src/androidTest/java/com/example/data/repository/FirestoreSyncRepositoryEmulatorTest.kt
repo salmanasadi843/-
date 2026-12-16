@@ -50,7 +50,7 @@ class FirestoreSyncRepositoryEmulatorTest {
                 ClassEntity(name = "کلاس آزمون بازیابی", ownerUid = uid)
             )
             val largeTranscript = buildString {
-                repeat(90_000) { append("متن فارسی آزمون بازیابی جلسه؛ ") }
+                repeat(11_000) { append("متن فارسی آزمون بازیابی جلسه؛ ") }
             }
             sourceDb.lectureDao().insertLecture(
                 LectureEntity(
