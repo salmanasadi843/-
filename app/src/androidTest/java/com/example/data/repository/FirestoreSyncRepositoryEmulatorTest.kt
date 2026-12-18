@@ -10,6 +10,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.android.gms.tasks.Tasks
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -124,7 +125,7 @@ class FirestoreSyncRepositoryEmulatorTest {
         val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         try {
             val root = firestore.collection("teacher_data").document(uid)
-            root.set(
+            Tasks.await(root.set(
                 mapOf(
                     "schemaVersion" to 1L,
                     "ownerUid" to uid,
@@ -145,7 +146,7 @@ class FirestoreSyncRepositoryEmulatorTest {
                     "courses" to emptyList<Map<String, Any?>>(),
                     "lectures" to emptyList<Map<String, Any?>>()
                 )
-            ).get()
+            ))
 
             val repository = FirestoreSyncRepository(
                 lectureDao = db.lectureDao(),
@@ -157,7 +158,7 @@ class FirestoreSyncRepositoryEmulatorTest {
             )
             assertEquals(true, repository.restoreFromCloud(uid))
             assertNotNull(db.classDao().getById(71001L))
-            assertEquals(4L, root.get().get().getLong("schemaVersion"))
+            assertEquals(4L, Tasks.await(root.get()).getLong("schemaVersion"))
         } finally {
             db.close()
             app.delete()
@@ -185,7 +186,7 @@ class FirestoreSyncRepositoryEmulatorTest {
         try {
             db.classDao().insert(ClassEntity(id = 71002L, name = "رکورد محلی", ownerUid = uid))
             val root = firestore.collection("teacher_data").document(uid)
-            root.set(
+            Tasks.await(root.set(
                 mapOf(
                     "schemaVersion" to 1L,
                     "ownerUid" to uid,
@@ -193,7 +194,7 @@ class FirestoreSyncRepositoryEmulatorTest {
                     "courses" to emptyList<Map<String, Any?>>(),
                     "lectures" to emptyList<Map<String, Any?>>()
                 )
-            ).get()
+            ))
 
             val repository = FirestoreSyncRepository(
                 lectureDao = db.lectureDao(),
@@ -212,7 +213,7 @@ class FirestoreSyncRepositoryEmulatorTest {
             assertEquals(true, failed)
             assertNotNull(db.classDao().getById(71002L))
             assertEquals(null, db.classDao().getById(71003L))
-            assertEquals(1L, root.get().get().getLong("schemaVersion"))
+            assertEquals(1L, Tasks.await(root.get()).getLong("schemaVersion"))
         } finally {
             db.close()
             app.delete()
