@@ -103,7 +103,6 @@ class FirestoreSyncRepositoryEmulatorTest {
             app.delete()
         }
     }
-}
 
     @Test
     fun restoresSchemaOnePrivateBackupAndMigratesRootAfterSuccessfulUpload() = runBlocking {
@@ -219,4 +218,4 @@ class FirestoreSyncRepositoryEmulatorTest {
             app.delete()
         }
     }
-
+}
