@@ -218,4 +218,125 @@ class FirestoreSyncRepositoryEmulatorTest {
             app.delete()
         }
     }
+
+    @Test
+    fun restoresSchemaTwoPrivateBackupWithoutGenerationManifest() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uid = "schema-two-emulator-${UUID.randomUUID()}"
+        val app = FirebaseApp.initializeApp(
+            context,
+            FirebaseOptions.Builder()
+                .setApplicationId("1:1234567890:android:abcdef1234567890")
+                .setApiKey("emulator-only-api-key")
+                .setProjectId("demo-darsyar-private-backup")
+                .build(),
+            "schema-two-test-${UUID.randomUUID()}"
+        )
+        assertNotNull("Test FirebaseApp must initialize", app)
+        val firestore = FirebaseFirestore.getInstance(app!!)
+        firestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setPersistenceEnabled(false)
+            .build()
+        firestore.useEmulator("10.0.2.2", 8080)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val root = firestore.collection("teacher_data").document(uid)
+            Tasks.await(root.set(mapOf(
+                "schemaVersion" to 2L,
+                "ownerUid" to uid,
+                "recordCount" to 1L
+            )))
+            Tasks.await(root.collection("records").document("class_72001").set(mapOf(
+                "recordType" to "class",
+                "id" to 72001L,
+                "name" to "کلاس نسخه دوم",
+                "teacherName" to "استاد آزمون",
+                "description" to "",
+                "term" to "",
+                "classDateMillis" to 2L,
+                "isPublished" to true,
+                "createdAtMillis" to 2L,
+                "ownerUid" to uid,
+                "folderId" to null
+            )))
+
+            val repository = FirestoreSyncRepository(
+                lectureDao = db.lectureDao(),
+                classDao = db.classDao(),
+                courseDao = db.courseDao(),
+                database = db,
+                teacherFolderDao = db.teacherFolderDao(),
+                firestore = firestore
+            )
+            assertEquals(true, repository.restoreFromCloud(uid))
+            assertNotNull(db.classDao().getById(72001L))
+        } finally {
+            db.close()
+            app.delete()
+        }
+    }
+
+    @Test
+    fun restoresSchemaThreePrivateBackupUsingExactGenerationManifest() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val uid = "schema-three-emulator-${UUID.randomUUID()}"
+        val snapshotId = "legacy-generation-${UUID.randomUUID()}"
+        val app = FirebaseApp.initializeApp(
+            context,
+            FirebaseOptions.Builder()
+                .setApplicationId("1:1234567890:android:abcdef1234567890")
+                .setApiKey("emulator-only-api-key")
+                .setProjectId("demo-darsyar-private-backup")
+                .build(),
+            "schema-three-test-${UUID.randomUUID()}"
+        )
+        assertNotNull("Test FirebaseApp must initialize", app)
+        val firestore = FirebaseFirestore.getInstance(app!!)
+        firestore.firestoreSettings = FirebaseFirestoreSettings.Builder()
+            .setPersistenceEnabled(false)
+            .build()
+        firestore.useEmulator("10.0.2.2", 8080)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        try {
+            val root = firestore.collection("teacher_data").document(uid)
+            val recordId = "${snapshotId}__class_73001"
+            Tasks.await(root.set(mapOf(
+                "schemaVersion" to 3L,
+                "ownerUid" to uid,
+                "recordCount" to 1L,
+                "snapshotId" to snapshotId,
+                "recordIds" to listOf(recordId),
+                "folders" to emptyList<Map<String, Any?>>()
+            )))
+            Tasks.await(root.collection("records").document(recordId).set(mapOf(
+                "recordType" to "class",
+                "snapshotId" to snapshotId,
+                "id" to 73001L,
+                "name" to "کلاس نسخه سوم",
+                "teacherName" to "استاد آزمون",
+                "description" to "",
+                "term" to "",
+                "classDateMillis" to 3L,
+                "isPublished" to true,
+                "createdAtMillis" to 3L,
+                "ownerUid" to uid,
+                "folderId" to null
+            )))
+
+            val repository = FirestoreSyncRepository(
+                lectureDao = db.lectureDao(),
+                classDao = db.classDao(),
+                courseDao = db.courseDao(),
+                database = db,
+                teacherFolderDao = db.teacherFolderDao(),
+                firestore = firestore
+            )
+            assertEquals(true, repository.restoreFromCloud(uid))
+            assertNotNull(db.classDao().getById(73001L))
+        } finally {
+            db.close()
+            app.delete()
+        }
+    }
+
 }
