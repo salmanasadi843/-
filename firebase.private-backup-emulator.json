@@ -1,0 +1,6 @@
+{
+  "firestore": {
+    "rules": "firestore-tests/private-backup-emulator.rules",
+    "port": 8080
+  }
+}

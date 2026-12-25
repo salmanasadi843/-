@@ -5,6 +5,7 @@ import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -19,11 +20,34 @@ interface TeacherFolderDao {
     @Query("SELECT * FROM teacher_folders WHERE id = :id AND ownerUid = :ownerUid")
     suspend fun getOwnedFolder(id: Long, ownerUid: String): TeacherFolderEntity?
 
+    @Query("SELECT * FROM teacher_folders WHERE id = :id")
+    suspend fun getById(id: Long): TeacherFolderEntity?
+
+    @Query("SELECT * FROM teacher_folders WHERE ownerUid = :ownerUid AND parentFolderId IS :parentFolderId AND name = :name")
+    suspend fun findByOwnerParentAndName(ownerUid: String, parentFolderId: Long?, name: String): List<TeacherFolderEntity>
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(folder: TeacherFolderEntity): Long
 
+    @Transaction
+    suspend fun insertIfPathAvailable(folder: TeacherFolderEntity): Long {
+        check(findByOwnerParentAndName(folder.ownerUid, folder.parentFolderId, folder.name).isEmpty()) {
+            "پوشه‌ای با همین نام در این مسیر وجود دارد."
+        }
+        return insert(folder)
+    }
+
     @Update
     suspend fun update(folder: TeacherFolderEntity)
+
+    @Transaction
+    suspend fun updateIfPathAvailable(folder: TeacherFolderEntity) {
+        check(findByOwnerParentAndName(folder.ownerUid, folder.parentFolderId, folder.name)
+            .none { it.id != folder.id }) {
+            "پوشه‌ای با همین نام در این مسیر وجود دارد."
+        }
+        update(folder)
+    }
 
     @Delete
     suspend fun delete(folder: TeacherFolderEntity)
