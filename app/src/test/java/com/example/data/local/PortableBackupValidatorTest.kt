@@ -83,4 +83,15 @@ class PortableBackupValidatorTest {
         }
     }
 
+
+    @Test
+    fun `rejects a child folder whose parent belongs to another teacher`() {
+        val foreignChild = validFolder.copy(id = 11, ownerUid = "teacher-b", parentFolderId = 10)
+        assertThrows(IllegalArgumentException::class.java) {
+            PortableBackupValidator.validate(
+                listOf(validClass), emptyList(), emptyList(), listOf(validFolder, foreignChild)
+            )
+        }
+    }
+
 }
