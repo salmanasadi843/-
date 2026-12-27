@@ -51,4 +51,36 @@ class PortableBackupValidatorTest {
             PortableBackupValidator.validate(listOf(validClass.copy(folderId = null)), emptyList(), emptyList(), listOf(first, second))
         }
     }
+
+    @Test
+    fun `rejects duplicate folder paths even when IDs differ`() {
+        val duplicatePath = validFolder.copy(id = 11)
+        assertThrows(IllegalArgumentException::class.java) {
+            PortableBackupValidator.validate(
+                listOf(validClass.copy(folderId = null)), emptyList(), emptyList(),
+                listOf(validFolder, duplicatePath)
+            )
+        }
+    }
+
+    @Test
+    fun `rejects a class linked to a folder owned by another teacher`() {
+        val foreignFolder = validFolder.copy(ownerUid = "teacher-b")
+        assertThrows(IllegalArgumentException::class.java) {
+            PortableBackupValidator.validate(
+                listOf(validClass), emptyList(), emptyList(), listOf(foreignFolder)
+            )
+        }
+    }
+
+    @Test
+    fun `rejects duplicate folder IDs`() {
+        val duplicateId = validFolder.copy(name = "پوشه دیگر")
+        assertThrows(IllegalArgumentException::class.java) {
+            PortableBackupValidator.validate(
+                listOf(validClass), emptyList(), emptyList(), listOf(validFolder, duplicateId)
+            )
+        }
+    }
+
 }
