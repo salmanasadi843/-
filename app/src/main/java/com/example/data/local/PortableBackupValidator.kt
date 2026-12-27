@@ -27,7 +27,7 @@ internal object PortableBackupValidator {
             folder.name.isNotBlank() &&
                 folder.ownerUid.isNotBlank() &&
                 folder.parentFolderId != folder.id &&
-                (folder.parentFolderId == null || folder.parentFolderId in folderById)
+                (folder.parentFolderId == null || folderById[folder.parentFolderId]?.ownerUid == folder.ownerUid)
         }) {
             "ساختار یا مالکیت یکی از پوشه‌های پشتیبان معتبر نیست؛ بازیابی متوقف شد."
         }
